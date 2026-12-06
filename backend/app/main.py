@@ -1,0 +1,98 @@
+import inspect
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select, func
+
+from .config import get_settings
+from .database import Base, SessionLocal, engine, get_db
+from .models import Dataset
+from .routers import analytics, data, exports, master, optimize as optimize_router, recommend
+from .routers.common import AdminDep
+from .services import seed
+from .services.analytics import ApiError
+
+settings = get_settings()
+logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("godrej_mi")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.auto_create_tables:
+        Base.metadata.create_all(engine)
+    if not settings.admin_token:
+        log.warning("ADMIN_TOKEN is not set: write endpoints are open. Set it before sharing this instance.")
+    if settings.auto_seed_demo:
+        with SessionLocal() as db:
+            if db.scalar(select(func.count(Dataset.id))) == 0:
+                log.info("Empty database: seeding simulated demo data")
+                seed.seed_demo(db)
+    yield
+
+
+# Newer FastAPI versions ship optional OpenTelemetry hooks. This app does not use them; switching them off
+# avoids clashes with whatever opentelemetry-api version happens to be installed.
+_kw = {}
+if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
+    _kw["telemetry"] = {"tracing": False, "metrics": False, "logs": False}
+
+app = FastAPI(title="Godrej Manufacturing Intelligence API", version="1.0.0", lifespan=lifespan, **_kw,
+              description="DEMO ENVIRONMENT - SIMULATED MANUFACTURING DATA. Phase 1: plant performance intelligence.")
+app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
+                   allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition"])
+
+
+@app.exception_handler(ApiError)
+async def api_error(_: Request, e: ApiError):
+    return JSONResponse(status_code=e.status, content={"error": {"code": e.code, "message": e.message, "details": e.details}})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, e: RequestValidationError):
+    return JSONResponse(status_code=422, content={"error": {"code": "invalid_request", "message": "The request is invalid.",
+                                                            "details": [f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()]}})
+
+
+@app.exception_handler(Exception)
+async def unhandled(_: Request, e: Exception):
+    log.exception("Unhandled error")
+    return JSONResponse(status_code=500, content={"error": {"code": "internal_error", "message": "Something went wrong on the server. See the server log.", "details": None}})
+
+
+for r in (analytics.router, master.router, data.router, exports.router, recommend.router, optimize_router.router):
+    app.include_router(r)
+
+
+@app.get("/api/health", tags=["system"])
+def health():
+    return {"status": "ok", "banner": "DEMO ENVIRONMENT - SIMULATED MANUFACTURING DATA"}
+
+
+@app.get("/api/auth/status", tags=["system"])
+def auth_status():
+    return {"write_protected": bool(settings.admin_token)}
+
+
+@app.post("/api/admin/reset-demo", tags=["system"])
+def reset_demo(db=Depends(get_db), _=AdminDep):
+    """Regenerate ONLY the simulated demo datasets. Uploaded datasets are not touched."""
+    return {"datasets": seed.reset_demo(db)}
+
+
+_static = Path(settings.static_dir)
+if _static.is_dir():  # single-container deployment: serve the built frontend
+    app.mount("/assets", StaticFiles(directory=_static / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        f = (_static / path).resolve()
+        if path and f.is_file() and _static.resolve() in f.parents:
+            return FileResponse(f)
+        return FileResponse(_static / "index.html")

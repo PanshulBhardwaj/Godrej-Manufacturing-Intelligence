@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: godrej
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: godrej_mi
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U godrej -d godrej_mi"]
+      interval: 5s
+      retries: 10
+  backend:
+    build: ./backend
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg2://godrej:${POSTGRES_PASSWORD}@db:5432/godrej_mi
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      AUTO_CREATE_TABLES: "false"   # schema comes from Alembic migrations
+      AUTO_SEED_DEMO: "true"
+      STATIC_DIR: /nonexistent       # nginx serves the frontend
+    volumes: [uploads:/app/uploads]
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports: ["8080:80"]
+volumes:
+  pgdata:
+  uploads:

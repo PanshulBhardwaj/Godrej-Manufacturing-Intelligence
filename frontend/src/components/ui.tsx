@@ -1,0 +1,114 @@
+import { ReactNode, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Loader2, Inbox, X } from 'lucide-react'
+import { scoreBg, score as fmtScore } from '../lib'
+import { useApp } from '../ctx'
+
+export const pill = 'inline-flex items-center gap-1.5 rounded-full text-sm font-medium px-4 py-2 transition-colors duration-150 cursor-pointer'
+export const pillPrimary = `${pill} bg-accent text-accent-ink hover:bg-[#d6f282]`
+export const pillGhost = `${pill} bg-card2 text-ink border border-line hover:border-accent/50`
+
+export const Card = ({ title, action, children, className = '' }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) => (
+  <section className={`bg-card border border-line rounded-2xl ${className}`}>
+    {(title || action) && <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-1">
+      <h2 className="font-display text-[1.4rem] leading-tight text-ink">{title}</h2>{action}</header>}
+    <div className="p-5 pt-3">{children}</div>
+  </section>
+)
+
+export const Stat = ({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) => (
+  <div className="bg-card border border-line rounded-2xl px-5 py-4">
+    <div className="text-xs text-muted">{label}</div>
+    <div className={`font-display text-[2rem] leading-none mt-2 ${tone || 'text-ink'}`}>{value}</div>
+    {sub && <div className="text-xs text-muted mt-1.5">{sub}</div>}
+  </div>
+)
+
+export const Unavailable = ({ why }: { why?: string }) => <span className="text-dim text-base font-sans" title={why}>Not in dataset</span>
+
+export const Spinner = ({ label = 'Loading…' }: { label?: string }) => (
+  <div className="flex items-center gap-2 text-sm text-muted py-10 justify-center" role="status"><Loader2 className="animate-spin" size={16} />{label}</div>)
+
+export const ErrorBox = ({ message }: { message: string }) => (
+  <div className="flex gap-2 items-start bg-bad/15 border border-bad/30 text-bad rounded-xl p-3 text-sm" role="alert"><AlertTriangle size={16} className="mt-0.5 shrink-0" /><div>{message}</div></div>)
+
+export const Empty = ({ title, hint }: { title: string; hint?: ReactNode }) => (
+  <div className="flex flex-col items-center text-center py-14 text-muted"><Inbox size={28} className="mb-3 text-dim" /><div className="font-display text-2xl text-ink">{title}</div>{hint && <div className="text-sm mt-1.5 max-w-md">{hint}</div>}</div>)
+
+export const Badge = ({ children, tone = 'slate' }: { children: ReactNode; tone?: 'slate' | 'green' | 'amber' | 'red' | 'navy' }) => {
+  const t = { slate: 'bg-card2 text-soft', green: 'bg-good/15 text-good', amber: 'bg-warn/15 text-warn', red: 'bg-bad/15 text-bad', navy: 'bg-accent/15 text-accent' }[tone]
+  return <span className={`inline-block text-xs px-2.5 py-0.5 rounded-full ${t}`}>{children}</span>
+}
+
+export const ScoreCell = ({ v }: { v: number | null | undefined }) => (
+  <span className={`inline-block min-w-[3rem] text-center text-sm font-medium rounded-full px-2.5 py-0.5 ${scoreBg(v)}`}>{v == null ? 'n/a' : fmtScore(v)}</span>)
+
+export const Btn = ({ children, onClick, kind = 'primary', disabled, type = 'button', title }: { children: ReactNode; onClick?: () => void; kind?: 'primary' | 'ghost' | 'danger'; disabled?: boolean; type?: 'button' | 'submit'; title?: string }) => {
+  const k = { primary: 'bg-accent text-accent-ink hover:bg-[#d6f282] disabled:bg-card2 disabled:text-dim', ghost: 'bg-card2 border border-line text-ink hover:border-accent/50 disabled:text-dim', danger: 'bg-transparent border border-bad/40 text-bad hover:bg-bad/10' }[kind]
+  return <button type={type} title={title} onClick={onClick} disabled={disabled} className={`text-sm px-4 py-2 rounded-full font-medium inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer disabled:cursor-not-allowed ${k}`}>{children}</button>
+}
+
+export const Select = (p: React.SelectHTMLAttributes<HTMLSelectElement>) => <select {...p} className={`border border-line rounded-xl text-sm px-3 py-2 bg-card2 text-ink cursor-pointer ${p.className || ''}`} />
+export const Input = (p: React.InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={`border border-line rounded-xl text-sm px-3 py-2 bg-card2 text-ink placeholder:text-dim ${p.className || ''}`} />
+
+export function Drawer({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode }) {
+  const closeRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const prev = document.activeElement as HTMLElement | null
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey); prev?.focus?.() }
+  }, [open])
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true">
+      <div className="absolute inset-0 bg-black/65" onClick={onClose} />
+      <div className="relative w-full max-w-2xl bg-card border-l border-line h-full overflow-y-auto shadow-2xl">
+        <div className="sticky top-0 bg-card border-b border-line px-6 py-4 flex items-center justify-between z-10">
+          <h2 className="font-display text-2xl text-ink">{title}</h2>
+          <button ref={closeRef} onClick={onClose} aria-label="Close" className="p-1.5 rounded-full hover:bg-card2 cursor-pointer text-muted"><X size={18} /></button>
+        </div>
+        <div className="p-6">{children}</div>
+      </div>
+    </div>)
+}
+
+export function Tabs({ tabs, value, onChange }: { tabs: string[]; value: string; onChange: (t: string) => void }) {
+  return <div className="inline-flex gap-1 bg-card border border-line rounded-full p-1 mb-5" role="tablist">{tabs.map(t =>
+    <button key={t} role="tab" aria-selected={t === value} onClick={() => onChange(t)}
+      className={`px-4 py-1.5 text-sm rounded-full cursor-pointer transition-colors duration-150 ${t === value ? 'bg-accent text-accent-ink font-medium' : 'text-muted hover:text-ink'}`}>{t}</button>)}</div>
+}
+
+export function FilterBar({ showProduct = true, showPlants = true }: { showProduct?: boolean; showPlants?: boolean }) {
+  const { filters, setFilters, plants, products, categories, dataset } = useApp()
+  const [open, setOpen] = useState(false)
+  const set = (p: Partial<typeof filters>) => setFilters({ ...filters, ...p })
+  const last = (months: number) => {
+    if (!dataset?.date_max) return
+    const end = new Date(dataset.date_max + 'T00:00:00'), s = new Date(end); s.setMonth(s.getMonth() - months); s.setDate(s.getDate() + 1)
+    set({ date_from: s.toISOString().slice(0, 10), date_to: dataset.date_max })
+  }
+  return (
+    <div className="bg-card border border-line rounded-2xl px-5 py-3.5 mb-5 flex flex-wrap items-end gap-x-4 gap-y-3 text-sm">
+      <label className="flex flex-col gap-1 text-xs text-muted">From<Input type="date" value={filters.date_from} min={dataset?.date_min} max={dataset?.date_max} onChange={e => set({ date_from: e.target.value })} /></label>
+      <label className="flex flex-col gap-1 text-xs text-muted">To<Input type="date" value={filters.date_to} min={dataset?.date_min} max={dataset?.date_max} onChange={e => set({ date_to: e.target.value })} /></label>
+      <div className="flex gap-1.5">
+        <Btn kind="ghost" onClick={() => last(1)}>Last month</Btn><Btn kind="ghost" onClick={() => last(3)}>Last 3 months</Btn>
+        <Btn kind="ghost" onClick={() => set({ date_from: '', date_to: '' })}>Full range</Btn>
+      </div>
+      {showProduct && <>
+        <label className="flex flex-col gap-1 text-xs text-muted">Category
+          <Select value={filters.category_id ?? ''} onChange={e => set({ category_id: e.target.value ? Number(e.target.value) : null })}><option value="">All categories</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></label>
+        <label className="flex flex-col gap-1 text-xs text-muted">Product
+          <Select value={filters.product_id ?? ''} onChange={e => set({ product_id: e.target.value ? Number(e.target.value) : null })}><option value="">All products</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label></>}
+      {showPlants && <div className="relative">
+        <div className="text-xs text-muted mb-1">Plants</div>
+        <Btn kind="ghost" onClick={() => setOpen(!open)}>{filters.plant_ids.length ? `${filters.plant_ids.length} selected` : 'All plants'}</Btn>
+        {open && <div className="absolute z-20 mt-1 bg-card2 border border-line rounded-xl shadow-xl p-3 w-60">
+          {plants.map(p => <label key={p.id} className="flex items-center gap-2 py-1 text-sm cursor-pointer"><input type="checkbox" checked={filters.plant_ids.includes(p.id)}
+            onChange={e => set({ plant_ids: e.target.checked ? [...filters.plant_ids, p.id] : filters.plant_ids.filter(x => x !== p.id) })} />{p.name}</label>)}
+          <div className="pt-1 text-right"><button className="text-xs text-accent cursor-pointer" onClick={() => { set({ plant_ids: [] }); setOpen(false) }}>Clear</button></div></div>}
+      </div>}
+    </div>)
+}

@@ -1,0 +1,9 @@
+.env
+node_modules/
+dist/
+*.db
+backend/uploads/*
+__pycache__/
+.pytest_cache/
+.venv/
+*.log
