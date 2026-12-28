@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..models import CustomerOrder, Plant, PlantProduct, Product, ProductEconomics
 from . import analytics as an
 from . import logistics as lg
+from . import savings
 from .allocation import inr
 from .analytics import ApiError
 
@@ -77,7 +78,7 @@ def summary(db: Session, f: an.Filters) -> dict:
                       "unpriced_products": sorted(t[t.revenue.isna()]["product"].unique().tolist()),
                       "notes": ["Contribution = net selling price x good units - manufacturing cost. Freight, overheads, tax and finance cost are not deducted.",
                                 "'Materials and other' is total cost less labour and energy; the dataset has no separate material cost.",
-                                "Selling prices are the values in Data > Logistics & Prices."]})
+                                "Selling prices are the values in Data > Pricing and freight."]})
 
 
 def _freight_mix(db: Session, ds_id: int, product_id: int, lanes: dict | None = None) -> dict[int, float] | None:
@@ -91,6 +92,20 @@ def _freight_mix(db: Session, ds_id: int, product_id: int, lanes: dict | None = 
     for did, q in mix:
         for pid, ln in lanes[did].items():
             out[pid] = out.get(pid, 0) + float(q) / tot * lg.full_truck_cost_per_unit(ln, upt)
+    return out
+
+
+def _truck_km(db: Session, ds_id: int, product_id: int, lanes: dict | None = None) -> dict[int, float] | None:
+    """Truck kilometres per unit on the same routes and in the same mix as _freight_mix. Distance only: a price says nothing about it."""
+    upt = lg.economics(db, product_id)["units_per_truck"]
+    mix = db.execute(select(CustomerOrder.destination_id, func.sum(CustomerOrder.quantity)).where(
+        CustomerOrder.dataset_id == ds_id, CustomerOrder.product_id == product_id, CustomerOrder.status == "approved").group_by(CustomerOrder.destination_id)).all()
+    if not upt or not mix:
+        return None
+    tot, out, lanes = float(sum(q for _, q in mix)), {}, lanes if lanes is not None else lg.all_lanes(db)
+    for did, q in mix:
+        for pid, ln in lanes[did].items():
+            out[pid] = out.get(pid, 0) + float(q) / tot * float(ln["road_km"]) / upt
     return out
 
 
@@ -163,10 +178,12 @@ def opportunities(db: Session, f: an.Filters) -> dict:
                                 feasibility="Needs a plant-level review; the gap may have causes this data does not show.", risk="The cost of the improvement work is not included.", confidence="low",
                                 assumptions=[f"{CAPTURE:.0%} of the gap can be closed.", "The two plants make a like-for-like product."]))
     ops.sort(key=lambda o: -o["saving"])
+    days = savings.period_days(period)
     for i, o in enumerate(ops):
         o["id"] = i + 1
-    missing += ["Material price, supplier and inventory data are not loaded, so purchasing and stock savings are not assessed."]
-    return an._clean({"dataset": an.dataset_summary(db, ds), "period": period, "items": ops[:40], "total_found": len(ops), "missing": missing,
+        o["saving_year"] = savings.per_year(o["saving"], days)
+    missing += ["Purchasing and stock savings are not part of this list. They are under Inventory."]
+    return an._clean({"dataset": an.dataset_summary(db, ds), "period": period, "period_days": days, "items": ops[:40], "total_found": len(ops), "missing": missing,
                       "note": "Savings are modelled estimates for the period shown. They overlap, so do not add them together."})
 
 

@@ -14,11 +14,12 @@ from ..models import (AgentRun, AuditLog, Conversation, CustomerOrder, Decision,
                       ProductEconomics)
 from ..services import allocation as al
 from ..services import analytics as an
-from ..services import assistant, automation, llm
+from ..services import automation, bizcal, llm
 from ..services import decisions as dc
 from ..services import logistics as lg
 from ..services import manpower
 from ..services import profit as pf
+from ..services import savings
 from ..services import reports as rp
 from ..services.analytics import ApiError
 from ..services import access as ac
@@ -52,6 +53,7 @@ class AllocateIn(BaseModel):
 
 class SaveIn(AllocateIn):
     note: str | None = Field(None, max_length=500)
+    separate: bool | None = None      # false: tell me if the same order is already waiting. true: it is really another order
 
 
 @router.get("/allocation/options", tags=["order allocation"])
@@ -65,16 +67,19 @@ def allocation_options(dataset_id: int | None = None, db: Session = Depends(get_
 @remembered
 def evaluate(b: AllocateIn, db: Session = Depends(get_db)):
     """Read-only evaluation: nothing is stored and no capacity is reserved."""
-    return al.allocate(db, b.model_dump())
+    r = al.allocate(db, b.model_dump())
+    return {**r, "same_orders": al.same_orders(db, r["dataset"]["id"], b.product_id, b.destination_id, b.quantity, b.due_date)}
 
 
 @router.post("/orders", status_code=201, tags=["order allocation"])
 def save_order(b: SaveIn, db: Session = Depends(get_db), actor: str = AdminDep):
-    req = b.model_dump(exclude={"note"})
+    req = b.model_dump(exclude={"note", "separate"})
     res = al.allocate(db, req)
-    if res["status"] != "optimal":
+    if res["status"] == "not_solved":
+        raise ApiError(503, "not_solved", res["message"])
+    if res["status"] not in al.SOLVED:
         raise ApiError(422, "infeasible", res["message"])
-    return _order(al.save_order(db, req, res, b.note), True)
+    return _order(al.save_order(db, req, res, b.note, b.separate, actor), True)
 
 
 def _order(o: CustomerOrder, full=False):
@@ -98,12 +103,16 @@ def order(oid: int, db: Session = Depends(get_db)):
     return _order(_need(db, CustomerOrder, oid, "Order"), True)
 
 
+class ApproveIn(BaseModel):
+    plan_key: str | None = Field(None, max_length=64)       # the plan that was on the screen
+
+
 @router.post("/orders/{oid}/approve", tags=["order allocation"])
-def approve(oid: int, request: Request, db: Session = Depends(get_db), actor: str = AdminDep):
-    o = _need(db, CustomerOrder, oid, "Order")
-    ac.check_limit(current(request), (o.result or {}).get("plan", {}).get("landed"))
-    al.approve_order(db, o, actor)
-    return _order(o, True)
+def approve(oid: int, request: Request, b: ApproveIn | None = None, db: Session = Depends(get_db), actor: str = AdminDep):
+    """Reserves capacity. It does not start production, buy anything or tell the customer."""
+    who = current(request)
+    al.approve_order(db, _need(db, CustomerOrder, oid, "Order"), actor, b.plan_key if b else None, lambda cost: ac.check_limit(who, cost))
+    return _order(db.get(CustomerOrder, oid), True)
 
 
 class StatusIn(BaseModel):
@@ -113,7 +122,8 @@ class StatusIn(BaseModel):
 
 @router.post("/orders/{oid}/status", tags=["order allocation"])
 def order_status(oid: int, b: StatusIn, db: Session = Depends(get_db), actor: str = AdminDep):
-    o = _need(db, CustomerOrder, oid, "Order")
+    al.reserve(db, _need(db, CustomerOrder, oid, "Order").dataset_id)      # a rejection and an approval cannot cross
+    o = db.get(CustomerOrder, oid, populate_existing=True)
     if b.status not in {"proposed": ("rejected", "needs_analysis"), "needs_analysis": ("rejected",), "approved": ("completed", "cancelled")}.get(o.status, ()):
         raise ApiError(409, "bad_transition", f"An order that is {o.status} cannot become {b.status}.")
     if b.status == "needs_analysis":
@@ -165,6 +175,23 @@ def put_assumptions(b: dict[str, float], db: Session = Depends(get_db), actor: s
 
 class PublicIn(BaseModel):
     on: bool
+
+
+class CalendarIn(BaseModel):
+    closed: list[date] = Field(max_length=400)
+
+
+@router.get("/calendar", tags=["order allocation"])
+def get_calendar(db: Session = Depends(get_db)):
+    return {"closed": bizcal.closed(db), "week": "Monday to Saturday", "today": bizcal.today().isoformat(), "time_zone": str(bizcal.zone())}
+
+
+@router.put("/calendar", tags=["order allocation"])
+def put_calendar(b: CalendarIn, db: Session = Depends(get_db), actor: str = AdminDep):
+    """Days on which no plant runs, on top of Sundays. Every plan and every approval uses them."""
+    days = bizcal.set_closed(db, b.closed)
+    db.add(AuditLog(action="calendar", detail={"closed": len(days)}, actor=actor)); db.commit()
+    return {"closed": days}
 
 
 @router.put("/logistics/public-rates", tags=["logistics"])
@@ -259,6 +286,13 @@ def profit_opportunities(f: an.Filters = Depends(get_filters), db: Session = Dep
     return pf.opportunities(db, f)
 
 
+@router.get("/savings", tags=["profit"])
+@remembered
+def savings_stages(request: Request, f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    """Identified, estimated, approved and realised savings, a year, kept apart."""
+    return savings.stages(db, f, "workforce" in current(request).data)
+
+
 @router.get("/profit/shift", tags=["profit"])
 def profit_shift(from_plant: int, to_plant: int, share: float = Query(gt=0, le=1), f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
     return pf.shift_production(db, f, from_plant, to_plant, share, f.product_id)
@@ -280,7 +314,7 @@ def create_decision(b: FromOpportunity, f: an.Filters = Depends(get_filters), db
         raise ApiError(409, "already_tracked", "This opportunity is already being tracked in Decisions.")
     d = Decision(title=o["title"], category=o["kind"], dataset_id=res["dataset"]["id"], data_class=res["dataset"]["data_type"], expected_saving=lg.money(o["saving"]),
                  evidence={**{k: o[k] for k in ("problem", "evidence", "action", "current_cost", "alternative_cost", "calculation", "risk", "assumptions", "confidence")}, "period": res["period"]},
-                 history=[{"at": date.today().isoformat(), "status": "proposed", "by": actor, "reason": None}])
+                 history=[{"at": bizcal.today().isoformat(), "status": "proposed", "by": actor, "reason": None}])
     db.add(d); db.commit()
     return dc.view(d)
 
@@ -338,6 +372,8 @@ def move_decision(did: int, b: MoveIn, request: Request, db: Session = Depends(g
         ac.check_limit(current(request), float(d.expected_saving) if d.expected_saving is not None else None)
     if b.status == "needs_analysis" and (b.reason or "").strip() and b.status in dc.MOVES[d.status]:
         automation.ask_analysis(db, "decision", did, d.dataset_id, b.reason.strip(), actor)      # saved together with the new status
+    if b.status == "approved":
+        ac.second_person(db, (d.history or [{}])[0].get("by"), actor)
     out = dc.move(db, d, b.status, actor, b.reason, b.owner, b.due_date, b.actual_saving)
     automation.ENGINE.wake.set()
     return out

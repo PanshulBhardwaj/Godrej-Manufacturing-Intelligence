@@ -50,7 +50,7 @@ export default function Robustness() {
   }
   return (
     <div>
-      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Robustness Check</h1>
+      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Ranking sensitivity</h1>
         <p className="text-sm text-muted mt-1 max-w-3xl">If a manager changes the weights a little, does the ranking change? This tries a thousand slightly different weightings and shows how stable the answer is.</p></div>
       <Tabs tabs={['Plant ranking', 'Plant selection']} value={tab} onChange={t => { setTab(t); setRes(null); setErr('') }} />
       {tab === 'Plant ranking' && <FilterBar showProduct={false} showPlants={false} />}

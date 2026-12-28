@@ -12,7 +12,7 @@ Numbers are ESTIMATES built from historical unit cost / availability, not quotes
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import timedelta
 
 import numpy as np
 from ortools.linear_solver import pywraplp
@@ -20,8 +20,10 @@ from sqlalchemy.orm import Session
 
 from ..models import OptimizationResult, Product
 from . import analytics as an
+from . import bizcal
 from . import recommend as rc
 from .analytics import ApiError
+from .solver import NoAnswer, outcome
 
 OBJECTIVES = {
     "cost": "Minimize total manufacturing cost",
@@ -44,6 +46,7 @@ def config() -> dict:
 # ---------------- model ----------------
 def _model(P, net, min_batch):
     s = pywraplp.Solver.CreateSolver("SCIP")
+    s.SetTimeLimit(15_000)
     x = [s.IntVar(0, int(math.floor(p["cap"])), f"x{i}") for i, p in enumerate(P)]
     s.Add(s.Sum(x) == int(net))
     if min_batch and min_batch > 0:
@@ -74,13 +77,20 @@ def _primary(s, x, P, objective):
     raise ApiError(422, "bad_objective", f"objective must be one of {list(OBJECTIVES)}")
 
 
+class Quantities(list):
+    def __init__(self, v, proven=True):
+        super().__init__(v)
+        self.proven = proven
+
+
 def _solve(P, net, min_batch, objective):
     if not P:
         return None
     s, x = _model(P, net, min_batch)
     expr = _primary(s, x, P, objective)
     s.Minimize(expr)
-    if s.Solve() not in (pywraplp.Solver.OPTIMAL,):
+    proven = outcome(s)
+    if proven is None:
         return None
     best = expr.solution_value()
     sol = [v.solution_value() for v in x]
@@ -89,13 +99,18 @@ def _solve(P, net, min_batch, objective):
         e2 = _primary(s2, x2, P, objective)
         s2.Add(e2 <= best * (1 + 1e-7) + 1e-7)
         s2.Minimize(s2.Sum([p["cost"] * x2[i] for i, p in enumerate(P)]))
-        if s2.Solve() == pywraplp.Solver.OPTIMAL:
+        try:
+            tie = outcome(s2)
+        except NoAnswer:             # only the tie-break by cost failed; the plan itself stands
+            tie = None
+        if tie is not None:
             sol = [v.solution_value() for v in x2]
+        proven = proven and bool(tie)
     q = [int(round(v)) for v in sol]
     diff = int(net) - sum(q)                      # integer rounding safety
     if diff:
         i = max(range(len(P)), key=lambda k: P[k]["cap"] - q[k]); q[i] += diff
-    return q
+    return Quantities(q, proven)
 
 
 def _days(p, v):
@@ -114,7 +129,7 @@ def _plan_metrics(P, q, net, start, win_days):
     days = max(_days(p, v) for p, v in used)
     rej_ok = all(p["rej"] is not None for p, _ in used)
     return {"total_cost": cost, "avg_unit_cost": cost / net, "working_days": days,
-            "completion": str(np.busday_offset(start, days - 1, roll="forward", weekmask=rc.WEEKMASK).astype(object)),
+            "completion": str(bizcal.after(start, days)),
             "expected_acceptance": (1 - sum(p["rej"] * v for p, v in used) / net) if rej_ok else None,
             "plants_used": len(used), "max_load": max(v / p["cap"] for p, v in used if p["cap"] > 0),
             "risk_index": sum(p["risk"] * v for p, v in used) / net}
@@ -132,7 +147,8 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     if qty <= 0 or inv < 0:
         raise ApiError(422, "bad_quantity", "Quantity must be positive and inventory cannot be negative.")
     net = float(max(0, math.ceil(qty - inv - 1e-9)))   # whole units, rounded up so the order is never short
-    start = req.get("start_date") or date.today()
+    bizcal.use(db)
+    start = req.get("start_date") or bizcal.today()
     deadline = req.get("deadline")
     if deadline and deadline < start:
         raise ApiError(422, "bad_deadline", "The deadline is before the start date.")
@@ -210,18 +226,24 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     if total_cap < net:
         eff_sum = sum(p["eff"] for p in P)
         need = next((n for n in range(1, 3000) if sum(p["eff"] * max(0.0, n - p.get("lost_equiv", 0)) for p in P) >= net), None) if eff_sum else None
-        earliest = str(np.busday_offset(start, need - 1, roll="forward", weekmask=rc.WEEKMASK).astype(object)) if need else None
+        earliest = str(bizcal.after(start, need)) if need else None
         out.update(status="infeasible", message=(f"Even using every eligible plant, only about {total_cap:,.0f} of the {net:,.0f} units can be produced by {window_end}. "
                    f"Shortfall: {net - total_cap:,.0f} units. " + (f"Producing the full quantity would take about {need} working days (earliest completion {earliest}) if capacity is unchanged." if earliest else "")),
                    shortfall=net - total_cap, earliest_completion=earliest)
         out["constraints"] = [f"{p['plant']}: at most {p['cap']:,.0f} units available before {window_end}" for p in P]
         return _save(db, out, prod, actor, persist)
 
-    q = _solve(P, net, min_batch, objective)
+    try:
+        q = _solve(P, net, min_batch, objective)
+    except NoAnswer as e:
+        out.update(status="not_solved", message=f"{e.text} This does not mean that the order cannot be made. Try again, or give it to a planner.")
+        return _save(db, out, prod, actor, persist)
     if q is None:
         out.update(status="infeasible", message="The constraints (capacity, deadline, minimum batch size) cannot all be satisfied. Try a smaller minimum batch or a later deadline.")
         return _save(db, out, prod, actor, persist)
 
+    if not q.proven:
+        out.update(status="feasible", message="This plan can be carried out, but the calculation did not prove that it is the best one.")
     # ---- chosen plan ----
     plan = _plan_metrics(P, q, net, start, wd_window)
     for p, v in zip(P, q):
@@ -230,7 +252,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
         win = max(wd_window, 1)
         after = ((p["committed"] * win + v) / (p["daily_cap"] * win)) if p["daily_cap"] and p["committed"] is not None else None
         out["allocation"].append({"plant_id": p["plant_id"], "plant": p["plant"], "quantity": v, "share": v / net, "unit_cost": p["cost"], "cost": p["cost"] * v,
-                                  "working_days": days, "completion": str(np.busday_offset(start, days - 1, roll="forward", weekmask=rc.WEEKMASK).astype(object)) if v else None,
+                                  "working_days": days, "completion": str(bizcal.after(start, days)) if v else None,
                                   "expected_rejects": (p["rej"] * v) if p["rej"] is not None else None, "capacity_limit": p["cap"],
                                   "capacity_used_pct": v / p["cap"] if p["cap"] else None, "utilization_before": before, "utilization_after": after,
                                   "overall_plant_rank": p["overall_rank"]})
@@ -263,7 +285,11 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     alts = []
     for k, label in OBJECTIVES.items():
         can = not (k == "quality" and any(p["rej"] is None for p in P))
-        qq = _solve(P, net, min_batch, k) if can else None
+        try:
+            qq = _solve(P, net, min_batch, k) if can else None
+        except NoAnswer as e:
+            alts.append({"key": k, "label": OBJECTIVES[k], "kind": "objective", "chosen": False, "feasible": False, "metrics": None, "note": e.text})
+            continue
         PP = P
         m = _plan_metrics(PP, qq, net, start, wd_window) if qq else None
         alts.append({"key": k, "label": label, "kind": "optimised", "chosen": k == objective, "feasible": m is not None, "metrics": m,

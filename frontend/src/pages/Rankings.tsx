@@ -10,16 +10,16 @@ const CATS = ['production', 'cost', 'quality', 'capacity', 'operational', 'deliv
 
 export default function Rankings() {
   const { query, datasetId } = useApp()
-  const { data: d, loading, error } = useFetch<any>(datasetId ? `/api/rankings?${query()}` : null)
+  const { data: d, error } = useFetch<any>(datasetId ? `/api/rankings?${query()}` : null)
   const [sel, setSel] = useState<any>(null)
   const [dlErr, setDlErr] = useState('')
   const exp = async (f: string) => { try { setDlErr(''); await download(`/api/export/rankings?${query({ format: f })}`) } catch (e: any) { setDlErr(e.message) } }
-  if (error) return <><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Plant Rankings</h1><DatasetFreshness /><FilterBar /><ErrorBox message={error} /></>
+  if (error) return <><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Compare plants</h1><DatasetFreshness /><FilterBar /><ErrorBox message={error} /></>
   if (!d) return <Spinner />
   const active = d.empty ? [] : CATS.filter(c => d.weights[c] > 0)
   return (
     <div>
-      <div className="flex items-center justify-between mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Plant Rankings</h1>
+      <div className="flex items-center justify-between mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Compare plants</h1>
         {!d.empty && <div className="flex gap-2"><Btn kind="ghost" onClick={() => exp('csv')}><Download size={14} />CSV</Btn><Btn kind="ghost" onClick={() => exp('xlsx')}><Download size={14} />Excel</Btn></div>}</div>
       <Freshness f={d.dataset?.freshness} />
       <FilterBar />
@@ -53,7 +53,7 @@ export default function Rankings() {
               </div></Card>))}
         </div>
         {d.unscored?.length > 0 && <Card className="mt-4" title="Insufficient data"><p className="text-sm text-soft">{d.unscored.map((u: any) => u.plant).join(', ')}: registered, but this dataset has no production records for them. They are ranked automatically once records exist.</p></Card>}
-        <p className="text-xs text-muted mt-4">A high overall rank does not mean a plant is the best one for every product; use Plant Selection for a product-specific ranking and Production Optimization to split an order.</p>
+        <p className="text-xs text-muted mt-4">A high overall rank does not mean a plant is the best one for every product; use Plant selection for a product-specific ranking and Disruption simulation to split an order.</p>
       </>}
       <Drawer open={!!sel} onClose={() => setSel(null)} title={sel?.plant}>{sel && <ScoreExplain r={sel} />}</Drawer>
     </div>)

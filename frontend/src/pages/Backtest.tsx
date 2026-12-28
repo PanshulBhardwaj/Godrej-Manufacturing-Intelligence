@@ -27,7 +27,7 @@ export default function Backtest() {
   const chart = (res?.windows || []).map((w: any) => ({ label: `${w.product.split(' ')[0]} ${w.window_start.slice(5)}`, saving: Math.round(w.saving), outcome: w.outcome }))
   return (
     <div>
-      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Backtest &amp; Impact</h1>
+      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Recommendation accuracy</h1>
         <p className="text-sm text-muted mt-1 max-w-3xl">Replay past production through the recommendation engine. For each period the engine only sees the history before it, then its split is compared with what was actually done, both valued at each plant's real cost in that period.</p></div>
       <div className="glass rounded-3xl p-5 flex flex-wrap items-end gap-4 mb-5">
         <label className="text-xs text-muted flex flex-col gap-1.5">Window length<Select value={windowDays} onChange={e => setWindowDays(e.target.value)}>{[['14', '2 weeks'], ['28', '4 weeks'], ['56', '8 weeks']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>

@@ -20,8 +20,8 @@ function SignIn({ again }: { again: () => void }) {
     <span className="h-12 w-12 rounded-full bg-white grid place-items-center text-black"><Asterisk size={24} strokeWidth={2.2} /></span>
     <h1 className="font-display text-[2rem] leading-tight text-ink mt-5">Godrej Manufacturing Intelligence</h1>
     {byKey ? <><label htmlFor="key" className="block text-sm text-soft mt-4 mb-1.5">Your access key</label>
-      <Input id="key" type="password" autoComplete="off" autoFocus className="w-full" value={k} onChange={e => setK(e.target.value)} /></>
-      : <><label htmlFor="name" className="block text-sm text-soft mt-4 mb-1.5">Your name</label><Input id="name" autoComplete="username" autoFocus className="w-full" value={n} onChange={e => setN(e.target.value)} />
+      <Input id="key" type="password" autoComplete="off" className="w-full" value={k} onChange={e => setK(e.target.value)} /></>
+      : <><label htmlFor="name" className="block text-sm text-soft mt-4 mb-1.5">Your name</label><Input id="name" autoComplete="username" className="w-full" value={n} onChange={e => setN(e.target.value)} />
         <label htmlFor="pw" className="block text-sm text-soft mt-4 mb-1.5">Password</label><Input id="pw" type="password" autoComplete="current-password" className="w-full" value={pw} onChange={e => setPw(e.target.value)} /></>}
     {err && <div className="mt-3"><ErrorBox message={err} /></div>}
     <div className="mt-4"><Btn type="submit" disabled={busy || (byKey ? !k.trim() : !n.trim() || !pw)}>Sign in</Btn><button type="button" className="ml-4 text-sm text-muted underline cursor-pointer" onClick={() => { setByKey(!byKey); setErr('') }}>{byKey ? 'Use a password' : 'Use an access key'}</button></div>

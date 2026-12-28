@@ -33,7 +33,7 @@ export default function Sustainability() {
   const T = <Title t="Sustainability" d="Energy, CO₂, water and waste at every plant, from measured readings." />
   if (error) return <>{T}<ErrorBox message={error} /></>
   if (!d) return <>{T}<Spinner /></>
-  if (!d.enough) return <>{T}<div className="space-y-5"><Empty title="Nothing to show yet" hint={<>{d.why} <Link className="text-accent underline" to="/data">Open Data Management</Link></>} /><Factors d={d} reload={reload} /></div></>
+  if (!d.enough) return <>{T}<div className="space-y-5"><Empty title="Nothing to show yet" hint={<>{d.why} <Link className="text-accent underline" to="/data">Open Import and validate data</Link></>} /><Factors d={d} reload={reload} /></div></>
   const M = d.measures, has = SHOW.filter(x => d.rates[x] != null), m = M[has.includes(k) ? k : has[0]], kk = has.includes(k) ? k : has[0]
   const v = (x: string, n: any) => n == null ? '–' : `${fmt(n, M[x].digits)} ${M[x].unit}`
   const ranked = d.plants.filter((p: any) => p[kk] != null).sort((a: any, b: any) => (a[kk] - b[kk]) * -m.better)

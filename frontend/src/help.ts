@@ -32,7 +32,7 @@ export const WORDS: Record<string, [string, string]> = {
   forecast: ['Forecast', 'A calculated guess of future sales from past sales. The app tests each forecast on past weeks and shows how far it was off.'],
   safety_stock: ['Safety stock', 'Extra stock kept so that a late delivery or a busy week does not empty the shelf.'],
   order_point: ['Order point', 'The stock level at which it is time to order again.'],
-  manpower: ['Manpower cost', 'Everything the company pays for its people: wages, overtime, bonus, provident fund and other contributions, benefits and contractor invoices. It is more than what employees take home.'],
+  manpower: ['Workforce cost', 'Everything the company pays for its people: wages, overtime, bonus, provident fund and other contributions, benefits and contractor invoices. It is more than what employees take home.'],
   permanent: ['Permanent and contract staff', 'Permanent staff are on the company\'s own payroll. Contract staff are paid by a contractor, who sends an invoice.'],
   overtime: ['Overtime', 'Hours beyond the normal shift. They are paid at a higher rate.'],
   like: ['Same-product comparison', 'Compares plants only on products that both make. Without it, a plant making hair colour looks dearer than one making soap, only because the work is different.'],
@@ -92,7 +92,7 @@ export const JOBS: { t: string; d: string; steps: [string, string][] }[] = [
   { t: 'Handle a new customer order', d: 'From order to approved plan.', steps: [['/automations/order_processing', 'Enter the order'], ['/approvals', 'Approve the plan']] },
   { t: 'Find and follow a saving', d: 'From a loss to a proven result.', steps: [['/profit', 'See where money is lost'], ['/approvals', 'Approve a saving'], ['/decisions', 'Record what was really saved']] },
   { t: 'Find out why something goes wrong', d: 'From a problem to its cause and a proven result.', steps: [['/data', 'Import stoppages, orders or inspections'], ['/root-cause', 'See what stands out'], ['/investigations', 'Follow it to the end']] },
-  { t: 'Understand what people cost', d: 'By state, plant and department.', steps: [['/manpower', 'Open Manpower'], ['/automations/manpower_cost', 'Watch it automatically']] },
+  { t: 'Understand what people cost', d: 'By state, plant and department.', steps: [['/manpower', 'Open Workforce cost'], ['/automations/manpower_cost', 'Watch it automatically']] },
   { t: 'Load your own data', d: 'CSV or Excel. Nothing is overwritten.', steps: [['/master', 'Check plants and products'], ['/data', 'Upload a file']] },
   { t: 'Get a quick answer', d: 'In your own words.', steps: [['/ask', 'Ask a question']] },
 ]

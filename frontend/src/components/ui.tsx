@@ -7,11 +7,23 @@ export const pill = 'inline-flex items-center gap-1.5 rounded-full text-sm font-
 export const pillPrimary = `${pill} bg-white text-black hover:bg-[#e8e8ee]`
 export const pillGhost = `${pill} bg-card2 text-ink border border-line hover:border-accent/50`
 
+/** A part that is wider than the screen can be scrolled with the keyboard too. It is only a stop for the Tab key while there is something to scroll. */
+function Scroll({ label, children }: { label?: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), [wide, setWide] = useState(false)
+  useEffect(() => {
+    const e = box.current; if (!e || typeof ResizeObserver === 'undefined') return
+    const look = () => setWide(e.scrollWidth > e.clientWidth + 1), o = new ResizeObserver(look)
+    o.observe(e); Array.from(e.children).forEach(c => o.observe(c)); look()
+    return () => o.disconnect()
+  }, [children])
+  return <div ref={box} className="p-5 pt-3" {...(wide ? { tabIndex: 0, role: 'region', 'aria-label': label ? `${label}, can be scrolled sideways` : 'Table, can be scrolled sideways' } : {})}>{children}</div>
+}
+
 export const Card = ({ title, action, children, className = '' }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) => (
   <section className={`glass rounded-3xl ${className}`}>
     {(title || action) && <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 pt-4 pb-1">
       <h2 className="font-display text-[1.5rem] leading-tight text-ink">{title}</h2>{action}</header>}
-    <div className="p-5 pt-3">{children}</div>
+    <Scroll label={typeof title === 'string' ? title : undefined}>{children}</Scroll>
   </section>
 )
 
@@ -71,7 +83,7 @@ export function Drawer({ open, onClose, title, children }: { open: boolean; onCl
   if (!open) return null
   return (
     <div ref={box} className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : 'Details'}>
-      <div className="absolute inset-0 bg-black/55" onClick={onClose} />
+      <button type="button" tabIndex={-1} aria-hidden="true" className="absolute inset-0 w-full bg-black/55 cursor-default" onClick={onClose} />
       <div className="relative w-full max-w-2xl sheet h-full overflow-y-auto shadow-2xl">
         <div className="sticky top-0 sheet !border-x-0 !border-t-0 px-6 py-4 flex items-center justify-between z-10">
           <h2 className="font-display text-2xl text-ink">{title}</h2>
@@ -112,7 +124,8 @@ export function FilterBar({ showProduct = true, showPlants = true }: { showProdu
       {showPlants && <div className="relative">
         <div className="text-xs text-muted mb-1">Plants</div>
         <Btn kind="ghost" expanded={open} onClick={() => setOpen(!open)}>{filters.plant_ids.length ? `${filters.plant_ids.length} selected` : 'All plants'}</Btn>
-        {open && <div className="absolute z-20 mt-1 sheet rounded-xl shadow-xl p-3 w-60 max-h-80 overflow-y-auto" onKeyDown={e => e.key === 'Escape' && setOpen(false)}>
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape bubbles up from the checkboxes inside */}
+        {open && <div role="group" aria-label="Plants" className="absolute z-20 mt-1 sheet rounded-xl shadow-xl p-3 w-60 max-h-80 overflow-y-auto" onKeyDown={e => e.key === 'Escape' && setOpen(false)}>
           {plants.map(p => <label key={p.id} className="flex items-center gap-2 py-1 text-sm cursor-pointer"><input type="checkbox" checked={filters.plant_ids.includes(p.id)}
             onChange={e => set({ plant_ids: e.target.checked ? [...filters.plant_ids, p.id] : filters.plant_ids.filter(x => x !== p.id) })} />{p.name}</label>)}
           <div className="pt-1 text-right"><button className="text-xs text-accent cursor-pointer" onClick={() => { set({ plant_ids: [] }); setOpen(false) }}>Clear</button></div></div>}

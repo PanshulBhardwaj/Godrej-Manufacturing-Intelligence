@@ -1,5 +1,6 @@
 """The simple view may leave things out. It may never say something the detailed pages do not."""
 import re
+from datetime import date
 
 import pytest
 
@@ -28,6 +29,11 @@ def test_every_plant_and_figure_matches_the_rankings(client, ids):
                     continue
                 want = {"delivery": lambda: (1 - k["on_time_delivery"]) * 100, "quality": lambda: k["rejection_rate"] * 1000, "machines": lambda: (1 - k["machine_availability"]) * 100, "cost": lambda: k["cost_index"] * 100, "output": lambda: k["target_achievement"] * 100}[a["area"]]()
                 assert a["value"] == pytest.approx(want, rel=1e-6), (p["name"], a)
+                if a["area"] == "cost":                  # a percentage above or below the usual level, never an amount
+                    gap = re.findall(r"(\d+)% (above|below)", a["text"])
+                    said = 100 if not gap else 100 + int(gap[0][0]) * (1 if gap[0][1] == "above" else -1)
+                    assert "₹" not in a["text"] and said == pytest.approx(want, abs=.5)
+                    continue
                 said = float(re.findall(r"[\d,]+\.?\d*", a["text"])[{"delivery": 0, "quality": 0, "machines": 0, "cost": 0, "output": 0}[a["area"]]].replace(",", ""))
                 assert said == pytest.approx(want, abs=.5)
 
@@ -130,7 +136,9 @@ def test_every_figure_on_the_first_page_matches_its_detailed_page(client, ids):
         if s["enough"]:
             assert x["stock"]["value"] == sum(i["status"] == "urgent" for i in s["items"]) and x["stock"]["alert"] == (x["stock"]["value"] > 0)
         if x["money"]["big"]:
-            o = [i["saving"] or 0 for i in client.get(f"/api/profit/opportunities?{q}").json()["items"]]
+            r = client.get(f"/api/profit/opportunities?{q}").json()
+            days = (date.fromisoformat(r["period"][-10:]) - date.fromisoformat(r["period"][:10])).days + 1
+            o = [(i["saving"] or 0) * 365 / days for i in r["items"]]                       # every saving is stated for a year
             assert x["money"]["value"] == pytest.approx(max(o)) if o else True
             assert not o or "Estimate, not proven" in x["money"]["text"]
         if x["power"]["big"]:

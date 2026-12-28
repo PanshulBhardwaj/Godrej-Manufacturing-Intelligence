@@ -50,7 +50,7 @@ function PlantView({ id }: { id: number }) {
             ['Lead time (days)', k.lead_time_days?.toFixed(1) ?? 'n/a'], ['Remaining capacity', k.remaining_capacity != null ? fmt(k.remaining_capacity) : 'n/a']].map(([a, b]) =>
             <div key={a} className="glass rounded-2xl px-3 py-2"><div className="text-xs text-muted">{a}</div><div className="font-medium">{b}</div></div>)}
         </div>
-        <div className="flex items-center gap-2 text-sm"><span className="text-muted">Trend interval</span><Select value={gran} onChange={e => setGran(e.target.value)}>{GR.map(g => <option key={g}>{g}</option>)}</Select>
+        <div className="flex items-center gap-2 text-sm"><span className="text-muted">Trend interval</span><Select aria-label="Trend interval" value={gran} onChange={e => setGran(e.target.value)}>{GR.map(g => <option key={g}>{g}</option>)}</Select>
           {t.data?.note && <span className="text-xs text-warn">{t.data.note}</span>}{gran === 'day' && <span className="text-xs text-muted">Scores are calculated for week and longer intervals.</span>}</div>
         <div className="grid lg:grid-cols-3 gap-4">
           {ch('production', 'Production (units)', v => fmt(v / 1000, 0) + 'k')}{ch('score', 'Performance score', v => Number(v).toFixed(0), [0, 100])}{ch('cost_index', 'Cost index', v => Number(v).toFixed(3))}
@@ -100,8 +100,8 @@ export default function PlantAnalytics() {
   const pid = id ? Number(id) : plants[0]?.id
   return (
     <div>
-      <div className="flex items-center justify-between mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Plant Analytics</h1>
-        {tab === 'Plant detail' && <Select value={pid ?? ''} onChange={e => nav(`/plants/${e.target.value}`)}>{plants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>}</div>
+      <div className="flex items-center justify-between mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Plant performance trends</h1>
+        {tab === 'Plant detail' && <Select aria-label="Plant" value={pid ?? ''} onChange={e => nav(`/plants/${e.target.value}`)}>{plants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>}</div>
       <DatasetFreshness />
       <FilterBar showProduct showPlants={false} />
       <Tabs tabs={['Plant detail', 'Compare plants']} value={tab} onChange={setTab} />

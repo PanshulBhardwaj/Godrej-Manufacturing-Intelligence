@@ -66,6 +66,7 @@ DOMAIN_OF = {"production": "manufacturing", "quality": "manufacturing", "capacit
 
 DEFAULT_POLICY = {
     "enabled": False,                       # access control. Off until an administrator exists, so nobody is locked out
+    "two_person": False,                    # the person who made a proposal may not approve it
     "domains": {k: True for k in DOMAINS},
     "tools_off": [],                        # tools nobody may use through questions
     "roles": {
@@ -162,6 +163,8 @@ def set_policy(db, new: dict, actor: str) -> dict:
     p = {**old, **deepcopy(new)}
     if not isinstance(p["enabled"], bool):
         _bad("Access control must be on or off.")
+    if not isinstance(p["two_person"], bool):
+        _bad("The two-person rule must be on or off.")
     if not isinstance(p["domains"], dict) or set(p["domains"]) - set(DOMAINS) or not all(isinstance(v, bool) for v in p["domains"].values()):
         _bad("Unknown subject area.")
     p["domains"] = {**{k: True for k in DOMAINS}, **p["domains"]}
@@ -386,6 +389,13 @@ def check_limit(a: Access, value: float | None):
         raise ApiError(403, "over_limit", f"A {a.role} may approve up to ₹{a.approval_limit:,.0f}. This needs someone with a higher limit.")
 
 
+def second_person(db, maker: str | None, approver: str) -> None:
+    """Two-person rule: whoever made a proposal may not approve it. Without sign-in nobody can be told apart, so it needs sign-in."""
+    p = get_policy(db)
+    if p["enabled"] and p["two_person"] and maker and maker == approver:
+        raise ApiError(403, "second_person", "You made this proposal, so someone else has to approve it.")
+
+
 # ---------------- which request needs what ----------------
 # (methods, path pattern, action or None, data needed, may a person with assigned plants use it?)
 # The last column is True only where the whole answer is built from Filters, so the plant limit holds in the SQL itself.
@@ -394,7 +404,7 @@ BASE, SAFE = ("production",), ("GET", "HEAD", "OPTIONS")
 ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"), act, dat, scoped) for m, p, act, dat, scoped in (
     ("GET", f"datasets|datasets/{_id}|settings/(?:weights|methodology|rules)|fields|recommendations/config|optimizations/config|assistant/(?:status|examples)|me|master/(?:categories|products)", None, (), True),
     ("GET", f"overview|rankings|score-why|trends|plants/{_id}/analytics|compare|products/analysis|export/(?:rankings|comparison)|export/plant/{_id}", None, BASE, True),
-    ("GET", f"simple|simple/why/{_id}|simple/(?:page|tile)/{_id}", None, BASE, True),      # the same figures in plain sentences; each part is checked again inside
+    ("GET", f"simple|simple/why/{_id}|simple/home|simple/(?:page|tile)/{_id}", None, BASE, True),      # the same figures in plain sentences; each part is checked again inside
     ("GET", "sustainability", None, ("production", "operations"), True),
     ("PUT", "sustainability/(?:factors|mode)", "edit_master", (), False),
     ("GET", "manpower", None, ("workforce",), True),
@@ -429,12 +439,14 @@ ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"),
     ("GET", f"(?:scenarios|optimizations|backtests)(?:/{_id})?|export/optimization/{_id}", None, ("production", "capacity", "cost"), False),
     ("POST", "recommendations|scenarios/outage|optimizations|backtests|robustness/selection", "run_analysis", ("production", "capacity", "cost"), False),
     ("GET", "allocation/options", None, (), False),
+    ("GET", "calendar", None, (), True),
+    ("PUT", "calendar", "edit_master", (), False),
     ("POST", "allocation/evaluate", None, ("cost", "logistics", "profit"), False),
     ("GET", f"orders|orders/{_id}|export/order/{_id}", None, ("cost", "logistics", "profit"), False),
     ("POST", "orders", "submit_orders", ("cost", "logistics", "profit"), False),
     ("POST", f"orders/{_id}/(?:approve|status)", "approve_orders", ("cost", "logistics", "profit"), False),
     ("GET", "profit/summary", None, ("cost", "profit"), True),
-    ("GET", "profit/(?:opportunities|shift)", None, ("cost", "profit", "logistics"), False),
+    ("GET", "profit/(?:opportunities|shift)|savings", None, ("cost", "profit", "logistics"), False),
     ("GET", "decisions", None, ("cost", "profit"), False),
     ("POST", "decisions", "approve_decisions", ("cost", "profit"), False),
     ("GET", f"decisions/{_id}/measure", None, ("cost", "profit"), False),

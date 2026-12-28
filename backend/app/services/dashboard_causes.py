@@ -70,7 +70,7 @@ def subject(db: Session, dom: str, f: rc.F) -> dict:
 
 
 def behind_score(db: Session, plant_id: int, cat: str, f: rc.F) -> dict:
-    """Detailed records behind a category score of Plant Rankings. The score itself is not touched."""
+    """Detailed records behind a category score of Compare plants. The score itself is not touched."""
     dom = CAT[cat]
     if not f.may(dom):
         raise ApiError(403, "not_allowed", f"Your role does not include {rc.DOMAINS[dom][0].lower()}.")

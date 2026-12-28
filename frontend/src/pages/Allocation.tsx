@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { CalendarClock, Download, Factory, Truck, Wallet } from 'lucide-react'
 import { useApp } from '../ctx'
+import { Changes, Checks, DataAge, Duplicate, Effect } from '../components/decision'
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Input, Select, Spinner, Tabs } from '../components/ui'
-import { PALETTE, addDays, api, day, download, fmt, inr, pct, shortPlant, useFetch } from '../lib'
+import { addDays, api, day, download, fmt, inr, pct, shortPlant, useFetch } from '../lib'
 
 const LINES = [['manufacturing', 'Manufacturing', '#8b6cff'], ['quality_loss', 'Cost of rejects', '#e5527a'], ['freight', 'Freight', '#ff6a1a'], ['handling', 'Loading and unloading', '#f5b342'], ['setup', 'Set-up', '#6b6b78']] as const
 const TONE: Record<string, 'green' | 'amber' | 'red' | 'slate'> = { approved: 'green', proposed: 'amber', rejected: 'red', cancelled: 'slate', completed: 'green' }
@@ -28,7 +29,7 @@ export function AllocationResult({ r, children }: { r: any; children?: React.Rea
   const p = r.plan
   return (
     <div className="space-y-5" aria-live="polite">
-      {r.status !== 'optimal' ? <section role="alert" className="rounded-3xl border border-bad/40 bg-bad/10 p-6"><h2 className="font-display text-[1.8rem] leading-snug">This order cannot be delivered as asked</h2><p className="text-sm text-soft mt-2">{r.message}</p>
+      {!p ? <section role="alert" className="rounded-3xl border border-bad/40 bg-bad/10 p-6"><h2 className="font-display text-[1.8rem] leading-snug">{r.status === 'not_solved' ? 'The plan could not be calculated' : 'This order cannot be delivered as asked'}</h2><p className="text-sm text-soft mt-2">{r.message}</p>
         {r.earliest_full_delivery && <p className="text-sm text-soft mt-1">The full quantity could arrive by <b>{day(r.earliest_full_delivery)}</b>.</p>}{children}</section> :
         <section className="rounded-3xl glass p-6 md:p-7">
           <div className="text-xs text-muted">Recommended</div>
@@ -39,8 +40,11 @@ export function AllocationResult({ r, children }: { r: any; children?: React.Rea
             <Big icon={CalendarClock} label="Delivered by" value={day(p.delivery_date)} sub={r.request.due_date ? `requested ${day(r.request.due_date)}` : 'no date requested'} />
             <Big icon={Factory} label="Contribution" value={p.contribution != null ? inr(p.contribution) : 'Not available'} sub={p.contribution != null ? `${pct(p.contribution_pct)} of revenue, before overheads` : 'no selling price on file'} tone={p.contribution < 0 ? 'text-bad' : ''} />
           </div>
-          <ul className="mt-5 space-y-1.5 text-sm text-soft max-w-4xl">{r.reasons.map((x: string) => <li key={x}>{x}</li>)}</ul>{children}
+          <DataAge f={r.freshness} className="mt-5" />{r.status === 'feasible' && <p className="text-sm text-warn mt-2">{r.solver.text}</p>}
+          <ul className="mt-4 space-y-1.5 text-sm text-soft max-w-4xl">{r.reasons.map((x: string) => <li key={x}>{x}</li>)}</ul>{children}
         </section>}
+
+      {r.checks && <Card title="What was checked, and what was not"><Checks items={r.checks} />{r.plan && <p className="text-xs text-muted mt-4">{r.solver?.text}</p>}</Card>}
 
       {r.workforce && <Card title="Labour in this order">{r.workforce.known ? <><p className="text-sm text-soft"><span className="font-display text-2xl text-ink">{inr(r.workforce.labour)}</span> of the making cost is labour, {pct(r.workforce.share, 0)}. {r.workforce.text}</p><ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">{r.workforce.plants.map((x: any) => <li key={x.plant_id}>{shortPlant(x.plant)}: ₹{x.per_unit.toFixed(2)} a good unit</li>)}</ul></> : <p className="text-sm text-muted">{r.workforce.text}</p>}</Card>}
       {r.emissions && <Card title="CO₂ of this order">{r.emissions.known ? <><p className="text-sm text-soft"><span className="font-display text-2xl text-ink">{fmt(r.emissions.co2_kg)} kg</span> for making and delivering it. {r.emissions.lower?.text ?? 'No plant that can make it would emit clearly less.'}{r.emissions.mode === 'sustainable' && ' CO₂ counted when this plan was chosen.'}</p><p className="text-xs text-muted mt-2">{r.emissions.boundary}</p></> : <p className="text-sm text-muted">{r.emissions.why}</p>}</Card>}
@@ -66,7 +70,7 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
   const [f, setF] = useState({ product_id: '', quantity: '', destination_id: '', start_date: addDays(null, 1), due_date: addDays(null, 45), priority: 'normal', objective: 'landed', min_batch_units: '' })
   const [errs, setErrs] = useState<Record<string, string>>({})
   const [res, setRes] = useState<any>(null); const [sent, setSent] = useState<any>(null)
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [saved, setSaved] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [saved, setSaved] = useState<number | null>(null), [twin, setTwin] = useState<any>(null), [ref, setRef] = useState('')
   const live = useRef(0)
   useEffect(() => { live.current++; setRes(null); setErr(''); setBusy(false) }, [datasetId])
   const set = (p: Partial<typeof f>) => setF(s => ({ ...s, ...p }))
@@ -77,13 +81,13 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
     if (!v.destination_id) e.destination_id = 'Choose where it is going.'
     if (!v.start_date) e.start_date = 'Choose a start date.'
     if (v.due_date && v.due_date < v.start_date) e.due_date = 'Must be on or after the start date.'
-    setErrs(e); setErr(''); setSaved(null)
+    setErrs(e); setErr(''); setSaved(null); setTwin(null)
     const first = Object.keys(e)[0]; if (first) { document.getElementById('al-' + first)?.focus(); return }
     const body = { dataset_id: datasetId, product_id: Number(v.product_id), destination_id: Number(v.destination_id), quantity: Number(v.quantity), start_date: v.start_date, due_date: v.due_date || null, priority: v.priority, objective: v.objective, min_batch_units: v.min_batch_units ? Number(v.min_batch_units) : null }
     const id = ++live.current; setBusy(true)
     try { const r = await api('/api/allocation/evaluate', { body }); if (id === live.current) { setRes(r); setSent(body) } } catch (x: any) { if (id === live.current) { setErr(x.message); setRes(null) } } finally { if (id === live.current) setBusy(false) }
   }
-  const save = async () => { try { setErr(''); const o = await api('/api/orders', { body: sent }); setSaved(o.id); onSaved() } catch (x: any) { setErr(x.message) } }
+  const save = async (separate = false) => { setBusy(true); try { setErr(''); const o = await api('/api/orders', { body: { ...sent, separate, note: separate ? ref.trim() : null } }); setSaved(o.id); setTwin(null); onSaved() } catch (x: any) { if (x.code === 'duplicate_proposal') setTwin(x.details); else setErr(x.message) } finally { setBusy(false) } }
   const example = () => { const p = products.find(x => /cinthol/i.test(x.name)) ?? products[0], d = opt.data?.destinations.find((x: any) => x.name === 'Delhi') ?? opt.data?.destinations[0]; if (p && d) { const v = { product_id: String(p.id), destination_id: String(d.id), quantity: '50000' }; set(v); run(undefined, v) } }
   const a = (k: string) => ({ id: 'al-' + k, 'aria-invalid': !!errs[k], 'aria-describedby': errs[k] ? `al-${k}-err` : undefined, className: 'w-full' })
   if (opt.error) return <ErrorBox message={opt.error} />
@@ -104,7 +108,7 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
       </form>
       {err && <ErrorBox message={err} />}
       {busy ? <Spinner label="Comparing delivered cost within capacity…" /> : res ? <AllocationResult r={res}>
-        {res.status === 'optimal' ? <div className="flex flex-wrap items-center gap-3 mt-6">{saved ? <p className="text-sm text-good" role="status">Saved as order {saved}. Approve it under Saved orders to reserve the capacity.</p> : <><Btn onClick={save}>Save this plan</Btn><span className="text-xs text-muted">Saving does not reserve capacity. Approval does.</span></>}</div> :
+        {res.plan ? <div className="flex flex-wrap items-center gap-3 mt-6">{twin ? <Duplicate found={twin} reference={ref} setReference={setRef} separate={() => save(true)} close={() => setTwin(null)} busy={busy} /> : saved ? <p className="text-sm text-good" role="status">Saved as order {saved}. Approve it under Approvals to reserve the capacity.</p> : <><Btn onClick={() => save()}>Save as a proposal</Btn><span className="text-xs text-muted">Saving does not reserve capacity. Approval does.</span></>}</div> :
           res.earliest_full_delivery && <div className="mt-4"><Btn onClick={() => { set({ due_date: res.earliest_full_delivery }); run(undefined, { due_date: res.earliest_full_delivery }) }}>Use {day(res.earliest_full_delivery)} instead</Btn></div>}
       </AllocationResult> : <Empty title="Where should this order be made?" hint="Every eligible plant is compared on the full cost of delivering the order, not only the cost of making it." />}
     </div>)
@@ -113,7 +117,8 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
 function Saved() {
   const { datasetId } = useApp()
   const l = useFetch<any[]>(datasetId ? `/api/orders?dataset_id=${datasetId}` : null)
-  const [open, setOpen] = useState<any>(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
+  const [open, setOpen] = useState<any>(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false), [sure, setSure] = useState(false)
+  useEffect(() => { setSure(false) }, [open?.id, open?.status, open?.result?.plan_key])
   useEffect(() => { setOpen(null); setErr('') }, [datasetId])
   const act = async (fn: () => Promise<any>, id: number) => { setBusy(true); setErr(''); try { await fn() } catch (e: any) { setErr(e.message) } try { setOpen(await api(`/api/orders/${id}`)) } catch { /* list still refreshes */ } l.reload(); setBusy(false) }
   if (l.error) return <ErrorBox message={l.error} />
@@ -124,17 +129,17 @@ function Saved() {
       <tbody>{l.data.map(o => <tr key={o.id}><td>{o.id}</td><td>{o.product}</td><td className="text-right">{fmt(o.quantity)}</td><td>{o.destination}</td><td>{day(o.due_date)}</td><td className="text-xs text-muted">{Object.entries(o.split).map(([k, v]: any) => `${shortPlant(k)} ${fmt(v)}`).join(' + ')}</td><td className="text-right">{inr(o.landed)}</td><td><Badge tone={TONE[o.status]}>{o.status}</Badge></td>
         <td><Btn kind="ghost" onClick={() => { setErr(''); api(`/api/orders/${o.id}`).then(setOpen).catch(e => setErr(e.message)) }}>Open</Btn></td></tr>)}</tbody></table></Card>
     {err && <ErrorBox message={err} />}
-    {open && <AllocationResult key={open.id} r={open.result}><div className="flex flex-wrap gap-2 mt-6">
-      {open.status === 'proposed' && <><Btn disabled={busy} onClick={() => act(() => api(`/api/orders/${open.id}/approve`, { method: 'POST' }), open.id)}>Approve and reserve capacity</Btn><Btn kind="danger" disabled={busy} onClick={() => act(() => api(`/api/orders/${open.id}/status`, { body: { status: 'rejected' } }), open.id)}>Reject</Btn></>}
+    {open && <AllocationResult key={open.id} r={open.result}>{open.status === 'proposed' && <div className="mt-5"><Changes items={open.result.changes} /></div>}{sure && <div className="mt-5 rounded-2xl border border-line bg-black/20 p-4"><Effect title={`order ${open.id}`} plan={Object.entries(open.split).map(([k, v]: any) => `${fmt(v)} units at ${shortPlant(k)}`).join(' and ')} /></div>}<div className="flex flex-wrap gap-2 mt-6">
+      {open.status === 'proposed' && <>{sure ? <><Btn disabled={busy} onClick={() => act(() => api(`/api/orders/${open.id}/approve`, { body: { plan_key: open.result.plan_key ?? null } }), open.id)}>Approve plan</Btn><Btn kind="ghost" onClick={() => setSure(false)}>Cancel</Btn></> : <Btn disabled={busy} onClick={() => setSure(true)}>Review approval</Btn>}<Btn kind="danger" disabled={busy} onClick={() => act(() => api(`/api/orders/${open.id}/status`, { body: { status: 'rejected' } }), open.id)}>Reject plan</Btn></>}
       {open.status === 'approved' && <><Btn disabled={busy} onClick={() => act(() => api(`/api/orders/${open.id}/status`, { body: { status: 'completed' } }), open.id)}>Mark completed</Btn><Btn kind="danger" disabled={busy} onClick={() => act(() => api(`/api/orders/${open.id}/status`, { body: { status: 'cancelled' } }), open.id)}>Cancel order</Btn></>}
       <Btn kind="ghost" onClick={() => download(`/api/export/order/${open.id}`).catch(e => setErr(e.message))}><Download size={14} />Excel report</Btn></div></AllocationResult>}
   </div>
 }
 
 export default function Allocation() {
-  const [tab, setTab] = useState('New order'); const [n, setN] = useState(0)
+  const [tab, setTab] = useState(new URLSearchParams(location.search).get('tab') === 'saved' ? 'Saved orders' : 'New order'); const [n, setN] = useState(0)
   return <div>
-    <h1 className="font-display text-[2.6rem] leading-tight text-ink">Order Allocation</h1>
+    <h1 className="font-display text-[2.6rem] leading-tight text-ink">Orders</h1>
     <p className="text-sm text-muted mt-1 mb-5 max-w-3xl">Find the plant, or the split between plants, that delivers a customer order at the lowest total cost, on time and within capacity.</p>
     <Tabs tabs={['New order', 'Saved orders']} value={tab} onChange={setTab} />
     <div className={tab === 'New order' ? '' : 'hidden'}><NewOrder onSaved={() => setN(n + 1)} /></div>{tab === 'Saved orders' && <Saved key={n} />}

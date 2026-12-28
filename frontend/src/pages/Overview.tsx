@@ -55,8 +55,9 @@ function Donut({ plants: all, total }: { plants: any[]; total: number }) {
   })
   return (
     <div className="relative mx-auto" style={{ width: 280, height: 280 }}>
-      <PieChart width={280} height={280}><Pie data={plants} dataKey="total_production" nameKey="plant" innerRadius={84} outerRadius={108} paddingAngle={6} cornerRadius={14} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false}>
-        {plants.map((_, i) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} />)}</Pie></PieChart>
+      <p className="sr-only">Share of production: {plants.map(p => `${p.plant} ${fmt(p.total_production)}`).join(', ')}</p>
+      <div aria-hidden="true"><PieChart width={280} height={280} accessibilityLayer={false}><Pie rootTabIndex={-1} data={plants} dataKey="total_production" nameKey="plant" innerRadius={84} outerRadius={108} paddingAngle={6} cornerRadius={14} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false}>
+        {plants.map((_, i) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} />)}</Pie></PieChart></div>
       <div className="absolute inset-0 grid place-items-center pointer-events-none text-center"><div><div className="font-display text-[2.6rem] leading-none">{fmt(total / 1e6, 1)}M</div><div className="text-xs text-muted mt-1">units produced</div></div></div>
       {labels.map(l => <span key={l.i} className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white text-black text-xs font-semibold px-2.5 py-1 shadow" style={{ left: l.x, top: l.y }} title={l.name}>{Math.round(l.share * 100)}%</span>)}
     </div>)
@@ -75,14 +76,14 @@ export default function Overview() {
   const { query, datasetId } = useApp()
   const me = useMe()
   const { data: d, error } = useFetch<any>(datasetId ? `/api/overview?${query()}` : null)
-  if (error) return <><h1 className="font-display text-[2rem] md:text-[3rem] leading-none text-ink mb-5">Plant performance overview</h1><DatasetFreshness /><FilterBar /><ErrorBox message={error} /></>
+  if (error) return <><h1 className="font-display text-[2rem] md:text-[3rem] leading-none text-ink mb-5">Performance dashboard</h1><DatasetFreshness /><FilterBar /><ErrorBox message={error} /></>
   if (!d) return <Spinner />
   const n = d.network || {}, plants: any[] = d.plants || []
   const period = d.dataset ? `${d.dataset.date_min} – ${d.dataset.date_max}` : ''
   const Head = (
     <>
       <div className="flex items-center gap-4 flex-wrap mb-5">
-        <h1 className="font-display text-[2.2rem] md:text-[3rem] leading-none text-ink">Plant performance overview</h1>
+        <h1 className="font-display text-[2.2rem] md:text-[3rem] leading-none text-ink">Performance dashboard</h1>
         <span className="inline-flex items-center gap-2 rounded-full bg-card2 border border-line text-sm text-soft px-4 py-2"><Calendar size={15} />{period}</span>
       </div>
       <Freshness f={d.dataset?.freshness} />

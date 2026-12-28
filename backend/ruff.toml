@@ -1,0 +1,5 @@
+[lint]
+# Only real mistakes: broken syntax, unknown names, unused imports. Style is not judged.
+select = ["E9", "F63", "F7", "F82", "F401"]
+[lint.per-file-ignores]
+"tests/*" = ["F401"]

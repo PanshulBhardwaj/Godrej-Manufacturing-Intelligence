@@ -128,7 +128,7 @@ def transport(db: Session, ds_id: int, scope=None) -> dict | None:
         for a in o.allocations:
             ln = lanes.get(o.destination_id, {}).get(a.plant_id)
             if ln and upt and (scope is None or a.plant_id in scope):
-                km = float(ln["distance_km"]) * -(-a.units // upt)
+                km = float(ln["road_km"]) * -(-a.units // upt)
                 km_all += km; by[a.plant_id] = by.get(a.plant_id, 0.0) + km * f
     names = {x.id: x.name for x in db.scalars(select(Plant))}
     return {"kg": sum(by.values()), "km": km_all, "by_plant": sorted(({"plant": names[p], "kg": v} for p, v in by.items()), key=lambda x: -x["kg"])} if by else None
@@ -235,7 +235,7 @@ def order_view(db: Session, result: dict) -> dict | None:
         return None
     pid, u = result["product"]["id"], per_unit(db, result["dataset"]["id"])
     truck = factors(db)["truck_kg_per_km"]["value"]
-    km = {o["plant_id"]: o["distance_km"] for o in result["options"]}
+    km = {o["plant_id"]: o.get("road_km", o["distance_km"]) for o in result["options"]}
 
     def co2(plan):
         out = 0.0

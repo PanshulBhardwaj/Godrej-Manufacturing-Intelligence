@@ -15,18 +15,18 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as clock, timedelta, timezone, tzinfo
+from datetime import date, datetime, time as clock, timedelta, timezone
 from typing import Any, Callable
 
 from sqlalchemy import exists, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, aliased
 
-from ..config import get_settings
 from ..database import SessionLocal
 from ..models import AuditLog, Automation, AutomationEvent, AutomationRun, AutomationStep, Dataset
 from . import analytics as an
 from . import backup
+from . import bizcal
 from . import assistant as A
 from .analytics import ApiError
 
@@ -111,15 +111,7 @@ def utc(d: datetime | None) -> datetime | None:
     return d if d is None or d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def zone() -> tzinfo:
-    name = get_settings().automation_timezone
-    try:
-        from zoneinfo import ZoneInfo
-        return ZoneInfo(name)
-    except Exception:  # noqa: BLE001 - Windows without time zone data
-        if name not in ("Asia/Kolkata", "Asia/Calcutta"):
-            log.warning("Time zone %s is not available; using India time", name)
-        return timezone(timedelta(hours=5, minutes=30))
+zone = bizcal.zone
 
 
 def next_slot(s: dict | None, after: datetime) -> datetime | None:
@@ -502,4 +494,4 @@ def previous(db: Session, ctx: Ctx, key: str) -> AutomationRun | None:
 
 
 def today() -> date:
-    return datetime.now(zone()).date()
+    return bizcal.today()

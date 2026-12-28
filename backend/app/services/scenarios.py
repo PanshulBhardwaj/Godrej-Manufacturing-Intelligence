@@ -1,12 +1,12 @@
 """What-if scenarios built on the Phase 3 optimiser. Currently: plant outage (full stop or reduced output)."""
 from __future__ import annotations
 
-from datetime import date
 
 from sqlalchemy.orm import Session
 
 from ..models import OptimizationResult, Plant
 from . import analytics as an
+from .solver import SOLVED
 from . import optimize as op
 from .analytics import ApiError
 
@@ -56,7 +56,9 @@ def outage_scenario(db: Session, req: dict, actor: str | None = None) -> dict:
 
     hit = ", ".join(sorted({names[o["plant_id"]] for o in outages}))
     mitig, verdict, tone = [], "", "good"
-    if b["status"] != "optimal":
+    if "not_solved" in (b["status"], s["status"]):
+        verdict, tone = "The calculation did not finish, so nothing can be said about this case. It does not mean that the order is impossible. Try again.", "warn"
+    elif b["status"] not in SOLVED:
         verdict, tone = "The order cannot be planned even without the outage, so the scenario adds nothing. See the baseline message.", "warn"
     elif s["status"] == "infeasible":
         tone = "bad"
@@ -65,7 +67,7 @@ def outage_scenario(db: Session, req: dict, actor: str | None = None) -> dict:
             mitig.append(f"Move the deadline to {s['earliest_completion']} (earliest the remaining plants can finish the full quantity).")
         if s.get("shortfall"):
             mitig.append(f"Or reduce the order by about {s['shortfall']:,.0f} units, or source that volume from a plant outside this model.")
-    elif s["status"] == "optimal":
+    elif s["status"] in SOLVED:
         parts = []
         if cmp["cost_delta"] is not None and abs(cmp["cost_delta"]) >= 1:
             parts.append(f"costs about ₹{abs(cmp['cost_delta']):,.0f} ({abs(cmp['cost_delta_pct']) * 100:.1f}%) {'more' if cmp['cost_delta'] > 0 else 'less'}")
@@ -90,12 +92,12 @@ def outage_scenario(db: Session, req: dict, actor: str | None = None) -> dict:
                                                       "remaining_output_pct": window.get("remaining_output_pct", 0)}], "_skip_alternatives": True}, persist=False)
         sm = _summary(r)
         row = {"plant_id": pid, "plant": names[pid], "status": sm["status"], "units_in_baseline": ba.get(pid, (None, 0))[1]}
-        if sm["status"] == "optimal" and b["total_cost"] is not None:
+        if sm["status"] in SOLVED and b["total_cost"] is not None:
             row.update(cost_delta=sm["total_cost"] - b["total_cost"], days_delta=sm["working_days"] - b["working_days"])
         else:
             row.update(cost_delta=None, days_delta=None, shortfall=sm.get("shortfall"))
         crit.append(row)
-    crit.sort(key=lambda r: (r["status"] == "optimal", -(r["cost_delta"] or 0)))
+    crit.sort(key=lambda r: (r["status"] in SOLVED, -(r["cost_delta"] or 0)))
 
     out = {"kind": "outage_scenario", "dataset": baseline["dataset"], "product": baseline["product"], "request": baseline["request"],
            "outages": [{**o, "plant": names[o["plant_id"]], "start_date": str(o["start_date"]), "end_date": str(o["end_date"])} for o in outages],

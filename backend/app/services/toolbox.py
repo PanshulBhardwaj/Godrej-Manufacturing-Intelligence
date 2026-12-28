@@ -15,6 +15,7 @@ from sqlalchemy import select
 from ..models import Destination, Plant, Product
 from . import assistant as A
 from .allocation import inr
+from .solver import SOLVED
 
 
 class ToolArgs(BaseModel):
@@ -158,7 +159,7 @@ def f_select(d):
 
 
 def f_alloc(d):
-    if d["status"] != "optimal":
+    if d["status"] not in SOLVED:
         return []
     p, pr, de = d["plan"], d["product"]["name"], d["destination"]["name"]
     who = tuple(x["plant"] for x in p["rows"])
@@ -169,10 +170,12 @@ def f_alloc(d):
 def f_outage(d):
     b, s, c, p, off = d["baseline"], d["scenario"], d["comparison"], d["product"]["name"], d["outages"][0]["plant"]
     q = f"{p}, test order of {d['request']['quantity']:,.0f} units"
-    if b["status"] != "optimal":                     # the order itself is too big: say nothing about the stoppage
+    if "not_solved" in (b["status"], s["status"]):
+        return [F(f"{q}: result", "not calculated, because the solver did not finish", (p,))]
+    if b["status"] not in SOLVED:                     # the order itself is too big: say nothing about the stoppage
         return [F(f"{q}: result even with every plant running", "too large to make before the deadline", (p,))]
     out = [F(f"{q}: making cost with every plant running", inr(b["total_cost"]), (p,))]
-    if s["status"] == "optimal":
+    if s["status"] in SOLVED:
         return out + [F(f"{q}: extra making cost with {off} stopped", inr(c["cost_delta"]), (p, off)), F(f"{q}: extra working days needed with {off} stopped", f"{c['days_delta']:g}", (p, off))]
     return out + [F(f"{q}: result with {off} stopped", "cannot be made before the deadline", (p, off))]
 

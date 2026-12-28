@@ -12,7 +12,7 @@ const ACTIONS: Record<string, [string, string][]> = {
 const EMPTY = { code: '', name: '', location: '', state: '', region: '', capabilities: '', registered: '', address: '', latitude: '', longitude: '', shifts: '' }
 const num = (v: string) => v === '' ? null : Number(v)
 
-function Editor({ plant, onClose, onSaved }: { plant: any | null; onClose: () => void; onSaved: (id?: number) => void }) {
+function Editor({ plant, onSaved }: { plant: any | null; onSaved: (id?: number) => void }) {
   const { products, refreshDatasets } = useApp()
   const prof = useFetch<any>(plant ? `/api/master/plants/${plant.id}/profile` : null)
   const comp = useFetch<any[]>(plant ? '/api/master/compatibility' : null)
@@ -67,6 +67,6 @@ export default function PlantAdmin() {
           <td><Badge tone={TONE[p.status] || 'slate'}>{p.status}</Badge></td><td>{p.is_demo ? <Badge tone="amber">demo</Badge> : <Badge>user</Badge>}</td><td><Btn kind="ghost" onClick={() => setEdit(p.id)}>Manage</Btn></td></tr>)}</tbody></table>
       {hidden > 0 && <button className="text-xs text-accent underline mt-3" onClick={() => setArch(!arch)}>{arch ? 'Hide' : 'Show'} archived plants ({hidden})</button>}
       <p className="text-xs text-muted mt-3">Demo plants are real GCPL locations. Their capabilities and capacities are demonstration assumptions, not Godrej data.</p>
-      <Drawer open={edit !== null} onClose={() => setEdit(null)} title={edit === 'new' ? 'Add new plant' : cur?.name}>{edit !== null && <Editor key={String(edit)} plant={cur ?? null} onClose={() => setEdit(null)} onSaved={id => { reload(); if (id && edit === 'new') setTimeout(() => setEdit(id), 300) }} />}</Drawer>
+      <Drawer open={edit !== null} onClose={() => setEdit(null)} title={edit === 'new' ? 'Add new plant' : cur?.name}>{edit !== null && <Editor key={String(edit)} plant={cur ?? null} onSaved={id => { reload(); if (id && edit === 'new') setTimeout(() => setEdit(id), 300) }} />}</Drawer>
     </Card>)
 }

@@ -9,7 +9,7 @@ from ..database import get_db
 from ..models import Dataset
 from ..services import analytics as an
 from ..services import scoring as sc
-from ..services import access, plain, whyscore
+from ..services import access, homepage, plain, whyscore
 from .common import AdminDep, current, get_filters
 from ..services.quick import remembered
 
@@ -36,7 +36,7 @@ def overview(f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)
 @router.get("/score-why")
 @remembered
 def score_why(plant_id: int, category: str = Query(pattern="^(delivery|operational|quality|production|cost|capacity)$"), f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
-    """What is behind one category score of one plant, with the filters of Plant Rankings."""
+    """What is behind one category score of one plant, with the filters of Compare plants."""
     if f.scope is not None and plant_id not in f.scope:
         raise an.ApiError(403, "not_allowed", "You may not see this plant.")
     return whyscore.explain(db, f, plant_id, [category])
@@ -73,6 +73,14 @@ def _may(request: Request):
         except an.ApiError:
             return False
     return ok
+
+
+@router.get("/simple/home")
+@remembered
+def simple_first_page(request: Request, lang: Lang = "en", f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    """At most five key figures and five things that need someone now, from the parts this person may open."""
+    who = current(request)
+    return homepage.build(db, f, who.role, lang, _may(request), "workforce" in who.data)
 
 
 @router.get("/simple/tile/{key}")

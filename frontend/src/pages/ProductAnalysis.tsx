@@ -4,14 +4,14 @@ import { fmt, pct, useFetch } from '../lib'
 
 export default function ProductAnalysis() {
   const { query, datasetId } = useApp()
-  const { data: d, loading, error } = useFetch<any>(datasetId ? `/api/products/analysis?${query()}` : null)
-  if (error) return <><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Product Analysis</h1><FilterBar showPlants /><ErrorBox message={error} /></>
+  const { data: d, error } = useFetch<any>(datasetId ? `/api/products/analysis?${query()}` : null)
+  if (error) return <><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Product performance</h1><FilterBar showPlants /><ErrorBox message={error} /></>
   if (!d) return <Spinner />
   const groups: Record<string, any[]> = {}
   ;(d.rows || []).forEach((r: any) => (groups[r.product] ||= []).push(r))
   return (
     <div>
-      <h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Product Analysis</h1>
+      <h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Product performance</h1>
       <FilterBar showPlants />
       {d.empty || !d.rows.length ? <Empty title="No product-level data" hint={d.message || 'The selected dataset has no product column, or no rows match the filters.'} /> : <>
         <p className="text-sm text-soft mb-3">How each plant performs on each product. Costs are compared within a product only (a soap and a hair-care product are not comparable per unit). The best plant per measure is marked.</p>

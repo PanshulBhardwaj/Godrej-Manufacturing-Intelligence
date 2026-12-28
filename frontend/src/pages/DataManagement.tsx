@@ -147,7 +147,7 @@ export default function DataManagement() {
   const [params] = useSearchParams(), [tab, setTab] = useState(({ reasons: 'Stoppages, orders, quality', business: 'Sales, stock and readings' } as any)[params.get('tab') ?? ''] ?? 'Production data'), simple = usePrefs().view === 'simple', only = simple && !!params.get('tab'), [n, setN] = useState(0)
   return (
     <div>
-      {only && <Back to="/add" />}<h1 className="font-display text-[2rem] leading-tight text-ink mb-4">{simple ? 'Add your records' : 'Data Management'}</h1>
+      {only && <Back to="/add" />}<h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Import and validate data</h1>
       {!only && <Tabs tabs={['Production data', 'Stoppages, orders, quality', 'Sales, stock and readings', 'Versions', 'Datasets', 'Data quality', 'Upload history']} value={tab} onChange={setTab} />}
       {tab === 'Sales, stock and readings' && <BusinessData first={params.get('tab') === 'business' ? params.get('kind') ?? undefined : undefined} onDone={() => { refreshDatasets(); up.reload() }} />}
       {tab === 'Stoppages, orders, quality' && <><BusinessData group="reasons" first={['downtime', 'deliveries', 'inspections'].includes(params.get('kind') ?? '') ? params.get('kind')! : undefined} onDone={() => { refreshDatasets(); up.reload(); setN(n + 1) }} /><ImportHistory stamp={n} /></>}

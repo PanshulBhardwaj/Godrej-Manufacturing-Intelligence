@@ -11,11 +11,9 @@ from sqlalchemy import select
 
 from ..models import Investigation
 from . import analytics as an
-from . import assistant as A
 from . import causes as cs
 from . import investigate as iv
 from . import rootcause as rc
-from .allocation import inr
 from .automation import Ctx, Option, Step, Workflow
 from .workflows import DAILY
 from .workflows_ops import FAIL, _finding, _known, _report, _span

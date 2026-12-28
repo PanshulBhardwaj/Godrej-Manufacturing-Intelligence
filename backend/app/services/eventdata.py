@@ -35,7 +35,7 @@ _COMMON = {
 KINDS = {
     "downtime": dict(label="Machine downtime", what="Every stoppage with its machine, time and reason. Shows why machines stop.", model=DowntimeEvent, key=("ref",), event="downtime.imported", total="minutes", data="operations", domain="downtime", first="start_at", fields={
         "ref": _f("Downtime event ID", X, True, "A number that is different for every stoppage.", "DT-0001", "event id", "downtime id", "stoppage id", "breakdown no", "ticket no", "event no"),
-        "plant": _f("Plant", X, True, "Name or code, as in Master Data.", "Guwahati Plant", "plant id", "plant name", "site", "factory", "location"),
+        "plant": _f("Plant", X, True, "Name or code, as in Plants and products.", "Guwahati Plant", "plant id", "plant name", "site", "factory", "location"),
         "machine": _f("Machine ID", X, False, "Needed to find repeated failures of one machine.", "GHT-PK-02", "machine", "equipment", "equipment id", "asset", "asset id", "machine no"),
         "line": _f("Production line", X, False, "The line the machine belongs to.", "Packing line 2", "line", "line no"), "department": _f("Department", X, False, "Department where the machine stands.", "Packing", "dept", "section"),
         "product": _f("Product", X, False, "What was being made, if anything.", "Cinthol Original", "product id", "sku", "product name"),
@@ -51,7 +51,7 @@ KINDS = {
         "units_lost": _f("Units not made", N, False, "Good units that could not be made because of this stop. Fill in only if your plant records it.", "4200", "production impact", "lost units", "production loss", "units lost", "loss of production", unit="count"), **_COMMON}),
     "deliveries": dict(label="Order deliveries", what="Customer orders with promised and actual dates, and why late ones were late.", model=OrderDelivery, key=("ref",), event="deliveries.imported", total="quantity", data="operations", domain="delay", first="created_on", fields={
         "ref": _f("Order ID", X, True, "The number of the customer order.", "SO-20415", "order no", "order number", "sales order", "so no", "order"),
-        "plant": _f("Plant", X, True, "Plant that made or sent the order.", "Guwahati Plant", "plant id", "plant name", "site", "factory"), "product": _f("Product", X, True, "Name or code, as in Master Data.", "Cinthol Original", "product id", "sku", "product name", "item"),
+        "plant": _f("Plant", X, True, "Plant that made or sent the order.", "Guwahati Plant", "plant id", "plant name", "site", "factory"), "product": _f("Product", X, True, "Name or code, as in Plants and products.", "Cinthol Original", "product id", "sku", "product name", "item"),
         "customer": _f("Customer or destination", X, False, "Seen only by people whose role includes logistics.", "Kolkata depot", "customer", "destination", "ship to", "customer name"),
         "quantity": _f("Order quantity", N, False, "Units ordered.", "12000", "quantity", "qty", "ordered qty", unit="count"),
         "created_on": _f("Order date", D, True, "When the order was received.", "2026-09-01", "order creation date", "creation date", "ordered on", "order created"),
@@ -67,7 +67,7 @@ KINDS = {
         "supplier": _f("Supplier ID", X, False, "Only for a delay caused by a supplier.", "SUP-014", "supplier", "vendor", "vendor id"), **_COMMON}),
     "inspections": dict(label="Quality inspections", what="Inspected batches with rejected units, kind of defect, rework and scrap.", model=QualityInspection, key=("ref",), event="inspections.imported", total="rejected", data="quality", domain="defect", first="inspected_at", fields={
         "ref": _f("Quality event ID", X, True, "A number that is different for every line.", "QC-0001", "inspection id", "event id", "quality id", "qc no", "inspection no", "lot no"),
-        "plant": _f("Plant", X, True, "Name or code, as in Master Data.", "Guwahati Plant", "plant id", "plant name", "site", "factory"), "product": _f("Product", X, True, "Name or code, as in Master Data.", "Cinthol Original", "product id", "sku", "product name", "item"),
+        "plant": _f("Plant", X, True, "Name or code, as in Plants and products.", "Guwahati Plant", "plant id", "plant name", "site", "factory"), "product": _f("Product", X, True, "Name or code, as in Plants and products.", "Cinthol Original", "product id", "sku", "product name", "item"),
         "batch": _f("Batch ID", X, False, "Needed to see whether one batch or many are affected.", "B-260914-1", "batch", "batch no", "batch number"),
         "machine": _f("Machine ID", X, False, "The machine that made the batch, if known.", "GHT-PK-02", "machine", "equipment", "equipment id"), "line": _f("Production line", X, False, "The line that made the batch.", "Packing line 2", "line", "line no"),
         "inspected_at": _f("Inspected at", T, True, "When it was inspected, in local plant time.", "2026-09-14 13:00", "inspection timestamp", "inspection date", "inspection time", "date"),
@@ -80,9 +80,9 @@ KINDS = {
         "scrapped": _f("Scrap quantity", N, False, "Rejected units thrown away for good. Part of the rejected units.", "60", "scrap", "scrapped", "scrap qty", unit="count"), **_COMMON}),
 }
 RULES = {
-    "downtime": ["The end cannot be before the start, and a stop cannot last zero minutes.", "The start cannot be in the future.", "Every event ID may appear once.", "The plant must exist in Master Data. New machines are added after you agree.", "If start, end and duration disagree, the times count and you get a warning.", "Two stops of the same machine at the same time are counted once."],
-    "deliveries": ["Delivery and dispatch cannot be before the order date, and delivery cannot be before dispatch.", "The promised date cannot be before the order date.", "Every order ID may appear once.", "Plant and product must exist in Master Data.", "An order without dispatch and delivery date is kept as open. It counts neither as late nor as on time."],
-    "inspections": ["Accepted plus rejected units cannot be more than inspected units.", "Rework plus scrap cannot be more than rejected units.", "Every event ID may appear once.", "Plant and product must exist in Master Data.", "Several defects of one inspection: give the same batch, stage and time on each line. The inspected units are then counted once.", "A second check of the same units: write Re-inspection as the stage. Its units are kept on record but not counted again."],
+    "downtime": ["The end cannot be before the start, and a stop cannot last zero minutes.", "The start cannot be in the future.", "Every event ID may appear once.", "The plant must exist in Plants and products. New machines are added after you agree.", "If start, end and duration disagree, the times count and you get a warning.", "Two stops of the same machine at the same time are counted once."],
+    "deliveries": ["Delivery and dispatch cannot be before the order date, and delivery cannot be before dispatch.", "The promised date cannot be before the order date.", "Every order ID may appear once.", "Plant and product must exist in Plants and products.", "An order without dispatch and delivery date is kept as open. It counts neither as late nor as on time."],
+    "inspections": ["Accepted plus rejected units cannot be more than inspected units.", "Rework plus scrap cannot be more than rejected units.", "Every event ID may appear once.", "Plant and product must exist in Plants and products.", "Several defects of one inspection: give the same batch, stage and time on each line. The inspected units are then counted once.", "A second check of the same units: write Re-inspection as the stage. Its units are kept on record but not counted again."],
 }
 YES, NO = {"yes", "y", "true", "1", "planned", "scheduled"}, {"no", "n", "false", "0", "unplanned", "un-planned", "not planned", "unscheduled"}
 SEV = {"low": "Low", "minor": "Low", "medium": "Medium", "moderate": "Medium", "major": "High", "high": "High", "critical": "Critical", "severe": "Critical"}
@@ -192,13 +192,13 @@ def check(db: Session, kind: str, df: pd.DataFrame, mapping: dict, dataset_id: i
     # master data
     look = ing._plant_lookup(db)
     names = [x for (x,) in db.execute(select(Plant.name))]
-    near = lambda v, xs: (lambda h: f"Did you mean {h[0]}? Otherwise add it in Master Data first." if h else "Add it in Master Data first.")(difflib.get_close_matches(str(v), xs, 1, 0.55))
+    near = lambda v, xs: (lambda h: f"Did you mean {h[0]}? Otherwise add it in Plants and products first." if h else "Add it in Plants and products first.")(difflib.get_close_matches(str(v), xs, 1, 0.55))
     n["plant_id"] = n["plant"].map(lambda v: look.get(ing._norm(v)) if v else None)
-    refuse(n.plant_id.isna() & n["plant"].notna(), "plant", "unknown_plant", "This plant is not in Master Data.", lambda i: near(n.at[i, "plant"], names))
+    refuse(n.plant_id.isna() & n["plant"].notna(), "plant", "unknown_plant", "This plant is not in Plants and products.", lambda i: near(n.at[i, "plant"], names))
     if "product" in n:
         pl, pn = ing._product_lookup(db), [x for (x,) in db.execute(select(Product.name))]
         n["product_id"] = n["product"].map(lambda v: pl.get(ing._norm(v)) if v else None)
-        refuse(n.product_id.isna() & n["product"].notna(), "product", "unknown_product", "This product is not in Master Data.", lambda i: near(n.at[i, "product"], pn))
+        refuse(n.product_id.isna() & n["product"].notna(), "product", "unknown_product", "This product is not in Plants and products.", lambda i: near(n.at[i, "product"], pn))
     today = pd.Timestamp(au.today())
     limit = today + pd.Timedelta(days=1)
     if kind == "downtime":

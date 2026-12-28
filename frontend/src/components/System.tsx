@@ -3,7 +3,7 @@ import { useApp } from '../ctx'
 import { Badge, Btn, Card, ErrorBox, Field, Input, Select } from './ui'
 import { api, fmt, useFetch, when } from '../lib'
 
-const KINDS = [['production', 'Production'], ['sales', 'Sales'], ['stock', 'Stock'], ['purchases', 'Purchases'], ['environment', 'Energy, water and waste'], ['workforce', 'Manpower cost']]
+const KINDS = [['production', 'Production'], ['sales', 'Sales'], ['stock', 'Stock'], ['purchases', 'Purchases'], ['environment', 'Energy, water and waste'], ['workforce', 'Workforce cost']]
 const RES: Record<string, [string, any]> = { imported: ['Imported', 'green'], nothing_new: ['Nothing new', 'slate'], needs_review: ['Needs review', 'amber'], failed: ['Failed', 'red'] }
 
 function Connections() {

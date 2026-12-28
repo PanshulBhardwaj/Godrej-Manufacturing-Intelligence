@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, ErrorBox, Input, Select, Spinner, Tabs } from '../components/ui'
-import { api, fmt, useFetch } from '../lib'
+import { api, useFetch } from '../lib'
 import Plants from '../components/PlantAdmin'
 
 function useSave(reload: () => void, refresh: () => void) {
@@ -11,7 +11,7 @@ function useSave(reload: () => void, refresh: () => void) {
 
 function Products() {
   const { refreshDatasets, categories } = useApp()
-  const { data, reload, loading } = useFetch<any[]>('/api/master/products')
+  const { data, reload } = useFetch<any[]>('/api/master/products')
   const { err, save } = useSave(reload, refreshDatasets)
   const [f, setF] = useState({ code: '', name: '', brand: '', category_id: '', required_process: '', min_acceptance_pct: '' })
   if (!data) return <Spinner />
@@ -26,7 +26,7 @@ function Products() {
 
 function Compat() {
   const { plants, products, refreshDatasets } = useApp()
-  const { data, reload, loading } = useFetch<any[]>('/api/master/compatibility')
+  const { data, reload } = useFetch<any[]>('/api/master/compatibility')
   const { err, save } = useSave(reload, refreshDatasets)
   const [n, setN] = useState({ plant_id: '', product_id: '' })
   if (!data) return <Spinner />
@@ -46,7 +46,7 @@ function Compat() {
 
 export default function MasterData() {
   const [tab, setTab] = useState('Plants')
-  return <div><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Master Data</h1>
+  return <div><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Plants and products</h1>
     <Tabs tabs={['Plants', 'Products', 'Plant–product compatibility']} value={tab} onChange={setTab} />
     {tab === 'Plants' ? <Plants /> : tab === 'Products' ? <Products /> : <Compat />}</div>
 }

@@ -40,11 +40,12 @@ def _prepare(db: Session, f: an.Filters):
     price = {e.product_id: float(e.net_selling_price) for e in db.scalars(select(ProductEconomics)) if e.net_selling_price is not None}
     allowed, notes, t = pf._allowed(db), [], t.reset_index(drop=True)
     t["price"] = t.product_id.map(price)
-    t["fr"], t["fr_known"] = 0.0, False
+    t["fr"], t["fr_known"], t["km"] = 0.0, False, 0.0
     for pid, g in t.groupby("product_id"):
         mix = pf._freight_mix(db, ds.id, int(pid))
         if mix and all(p in mix for p in g.plant_id):
             t.loc[g.index, "fr"] = [mix[p] for p in g.plant_id]; t.loc[g.index, "fr_known"] = True
+            km = pf._truck_km(db, ds.id, int(pid)); t.loc[g.index, "km"] = [km[p] for p in g.plant_id]
         else:
             notes.append(f"{g['product'].iloc[0]}: freight is NOT included, because no approved orders show where it goes.")
     t["can_gain"] = [(int(a), int(b)) in allowed and not pf._fails_quality(db, int(b), r) and pd.notna(m) for a, b, r, m in zip(t.plant_id, t.product_id, t.rej, t.max_made)]
@@ -175,7 +176,7 @@ def freight(db: Session, f: an.Filters, months: int = 12) -> dict:
               "share_of_cost": float((g.fr * g.good).sum() / ((g.fr + g.good_cost) * g.good).sum())} for _, g in t.groupby("product_id")]
     return an._clean({"dataset": an.dataset_summary(db, ds), "months": months, "rows": rows, "products": prods, "total": sum(r["cost"] for r in rows), "notes": notes,
                       "by_plant": sorted(({"plant": p, "cost": float((g.fr * g.good).sum()) * k} for p, g in t.groupby("plant")), key=lambda r: -r["cost"]),
-                      "assumptions": ["Freight per unit uses full trucks and the destinations in the approved order book.", "Lanes without a contract rate use the distance estimate in Logistics & Prices."]})
+                      "assumptions": ["Freight per unit uses full trucks and the destinations in the approved order book.", "Lanes without a contract rate use the distance estimate in Pricing and freight."]})
 
 
 def check(db: Session, f: an.Filters, r: dict) -> list[str]:

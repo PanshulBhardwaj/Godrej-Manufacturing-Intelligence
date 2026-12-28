@@ -905,7 +905,9 @@ def recheck(c: Ctx) -> dict:
     req = {**(o.request or {}), "dataset_id": o.dataset_id}
     for k in ("start_date", "due_date"):
         req[k] = date.fromisoformat(req[k]) if req.get(k) else None
-    req["start_date"] = o.start_date
+    if req["due_date"] and req["due_date"] < A.bizcal.today():
+        return {"points": [f"The delivery date, {_day(req['due_date'].isoformat())}, has passed, so the order cannot be planned as asked. Reject it and make a new one with a new date."], "tables": [], "facts": [], "fresh": None, "summary": "The delivery date has passed."}
+    req["start_date"] = max(o.start_date, A.bizcal.today())
     fresh = al.allocate(c.db, req, exclude_order=o.id)
     rows, pts, base = [], [], (fresh.get("plan") or {}).get("landed")
     def add(name, r):

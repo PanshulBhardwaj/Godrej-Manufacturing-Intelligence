@@ -30,10 +30,11 @@ function All({ d, act, busy }: { d: any; act: any; busy: string }) {
   return <>{s.err && <div className="mb-4"><ErrorBox message={s.err} /></div>}{GROUPS.map(([g, keys]) => { const items = keys.map(k => d.items.find((a: any) => a.key === k)).filter(Boolean); return items.length > 0 && <section key={g} className="mb-8"><h2 className="font-display text-[1.6rem] mb-3">{g}</h2><div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">{items.map((a: any) => { const now = a.last_run && active(a.last_run.status); return <article key={a.key} className="rounded-3xl glass p-5 flex flex-col">
     <div className="flex items-start gap-3"><h3 className="font-display text-[1.4rem] leading-tight flex-1"><Link className="hover:underline" to={`/automations/${a.key}`}>{a.name}</Link></h3><Switch on={a.enabled} label={`${a.name}: ${a.enabled ? 'on' : 'off'}`} disabled={busy === a.key || !may} onChange={() => act(a.key, () => api(`/api/automations/${a.key}`, { method: 'PUT', body: { enabled: !a.enabled } }))} /></div>
     <p className="text-sm text-soft mt-2">{a.purpose}</p>
-    <dl className="mt-4 space-y-1.5 text-xs text-muted flex-1">
+    <dl className="mt-4 space-y-1.5 text-xs text-muted">
       <div><dt className="inline">Runs: </dt><dd className="inline text-soft">{!a.enabled ? 'Paused' : [scheduleText(a), a.on_events && a.events.length > 0 && (a.key === 'order_processing' ? 'When an order arrives' : 'When its data changes')].filter(Boolean).join('. ') || 'Only when you start it'}</dd></div>
       <div><dt className="inline">Last: </dt><dd className="inline text-soft">{a.last_run ? <>{when(a.last_run.started_at || a.last_run.queued_at)} <RunBadge s={a.last_run.status} /></> : 'Has not run yet'}</dd></div>
-      {a.last_run?.headline && <p className="text-sm text-soft pt-1">{a.last_run.headline}</p>}</dl>
+      </dl>
+    {a.last_run?.headline && <p className="text-sm text-soft pt-1.5 flex-1">{a.last_run.headline}</p>}
     <div className="mt-4 flex gap-2 flex-wrap items-center">{now ? <Link to={runPath(a.last_run.id)} className="text-sm px-4 py-2 rounded-full font-medium bg-white text-black">See progress</Link> : a.manual ? <RunButton k={a.key} s={s} /> : <Link to={`/automations/${a.key}`} className="text-sm px-4 py-2 rounded-full font-medium bg-white text-black">Add an order</Link>}
       {!now && a.last_run && <Link to={runPath(a.last_run.id)} className="text-sm px-4 py-2 rounded-full font-medium bg-card2 border border-line hover:border-accent/50">Last result</Link>}<Link to={`/automations/${a.key}`} className="text-sm text-muted hover:text-ink underline px-1">Settings</Link></div>
   </article> })}</div></section> })}</>
@@ -73,7 +74,7 @@ function Detailed() {
   const TAB: Record<string, string> = { activity: 'Activity', all: 'All automations', history: 'History' }, tab = TAB[q.get('tab') ?? ''] ?? 'Activity'
   const act = async (key: string, f: () => Promise<any>) => { setBusy(key); setErr(''); try { await f(); reload() } catch (e: any) { setErr(e.message) } finally { setBusy('') } }
   const s = d.stats
-  return <div><Link to="/automations" className="text-accent inline-block py-1 mb-1">‹ Check everything</Link><h1 className="font-display text-[2.6rem] leading-tight text-ink">Automations</h1>
+  return <div><Link to="/automations" className="text-accent inline-block py-1 mb-1">‹ Check everything</Link><h1 className="font-display text-[2.6rem] leading-tight text-ink">Automation centre</h1>
     <p className="text-sm text-muted mt-1 mb-5 max-w-3xl">Work the app does by itself: it watches your plants, looks for lost money and plans incoming orders. It never approves anything. Decisions stay with you.</p>
     {!d.worker_running && <div className="mb-4"><ErrorBox message="Automatic work is switched off on this server, so nothing will start until it is switched on (AUTOMATION_WORKER)." /></div>}
     {err && <div className="mb-4"><ErrorBox message={err} /></div>}

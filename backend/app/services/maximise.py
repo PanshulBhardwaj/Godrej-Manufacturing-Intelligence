@@ -63,7 +63,7 @@ def run(db: Session, f: an.Filters, *, growth: float = 0.0, service: float = 1.0
         raise ApiError(422, "bad_settings", "Extra demand 0 to 200%, orders to serve 0 to 100%, largest plant share 20 to 100%, 1 to 60 months.")
     t, ds, df, wide, notes = st._prepare(db, f)
     if t.price.isna().any():
-        raise ApiError(422, "no_price", f"Profit needs a selling price for {', '.join(sorted(t[t.price.isna()]['product'].unique()))}. Add it in Logistics & Prices.")
+        raise ApiError(422, "no_price", f"Profit needs a selling price for {', '.join(sorted(t[t.price.isna()]['product'].unique()))}. Add it in Pricing and freight.")
     closed = [p for p in (closed or []) if p in set(t.plant_id)]
     if len(closed) == t.plant_id.nunique():
         raise ApiError(422, "all_closed", "At least one plant must stay open.")
@@ -80,12 +80,10 @@ def run(db: Session, f: an.Filters, *, growth: float = 0.0, service: float = 1.0
     u = green.per_unit(db, ds.id)
     t["co2_unit"] = [u.get((int(a), int(b))) for a, b in zip(t.plant_id, t.product_id)]
     trucks = green.factors(db)["truck_kg_per_km"]["value"]
-    a = green.lg.get_assumptions(db)
     known = t.co2_unit.notna().all()
-    if known:        # freight per unit is mostly distance, so it also gives the truck kilometres
-        econ = green.lg.all_economics(db)
-        upt = {int(p): econ.get(int(p), green.lg.NO_ECONOMICS)["units_per_truck"] for p in t.product_id.unique()}
-        t["co2_unit"] = [c + max(0.0, fr * upt[int(p)] - a["loading_per_truck"]) / a["rate_per_truck_km"] / upt[int(p)] * trucks if fr and upt[int(p)] else c for c, fr, p in zip(t.co2_unit.astype(float), t.fr, t.product_id)]
+    if known:        # making the unit, plus the real route distance it travels
+        t["co2_unit"] = t.co2_unit.astype(float) + t.km * trucks
+        notes.append(f"CO₂ = making (as recorded) + route kilometres × {trucks:g} kg per truck kilometre, for full trucks, one way. It does not depend on the freight price.")
     else:
         t["co2_unit"] = 0.0; notes.append("CO₂ is not shown: electricity use is not recorded for every product and plant.")
     now = t.groupby("product_id").good.sum().to_dict()
@@ -152,7 +150,7 @@ def run(db: Session, f: an.Filters, *, growth: float = 0.0, service: float = 1.0
     return an._clean({"kind": "maximise", "dataset": an.dataset_summary(db, ds), "months": months, "gain": gain, "gain_pct": gain / today["contribution"] if today["contribution"] > 0 else None, "plans": plans, "curve": curve, "why": why, "risks": risks, "checks": ck, "mode": m, "notes": notes,
                       "settings": {"growth": growth, "service": service, "share": share, "closed": closed, "use_forecast": use_forecast, "min_on_time": min_on_time},
                       "assumptions": [f"Demand is {basis}" + (f", and customers would take up to {growth:.0%} more at today's price" if growth else "") + ".", "Cost per unit stays the same when a plant's volume changes. Wages and other fixed costs do not move that neatly.", "Contribution is after making cost, rejects and freight, before overheads and tax. Raw materials are inside making cost.",
-                                      "Only product and plant pairs with recorded costs are considered.", "It covers a whole period. Delivery dates of single orders are checked in Order Allocation.", *([green.OUTSIDE] if known else [])]})
+                                      "Only product and plant pairs with recorded costs are considered.", "It covers a whole period. Delivery dates of single orders are checked in Orders.", *([green.OUTSIDE] if known else [])]})
 
 
 def _check(t, x, wide, most, chosen, k) -> list[str]:

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..models import OptimizationResult
 from . import analytics as an
+from .solver import SOLVED
 from . import optimize as op
 from .analytics import ApiError
 
@@ -69,7 +70,7 @@ def backtest(db: Session, req: dict, actor: str | None = None) -> dict:
                                      "history_from": a - timedelta(days=lookback), "history_to": a - timedelta(days=1), "_skip_alternatives": True, "_ignore_commitments": True}, persist=False)
             except ApiError as e:
                 skipped.append({"product": names.get(float(pid)), "window": f"{a} → {b}", "reason": e.message}); continue
-            if r["status"] != "optimal":
+            if r["status"] not in SOLVED:
                 skipped.append({"product": names.get(float(pid)), "window": f"{a} → {b}", "reason": (r.get("message") or "No feasible plan from the earlier history.")[:200]}); continue
             rec = {x["plant_id"]: x["quantity"] for x in r["allocation"] if x["quantity"] > 0}
             miss = [x for x in rec if x not in real or real[x]["unit_cost"] is None]

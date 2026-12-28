@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from datetime import date
+
 from sqlalchemy.orm import Session
 
 from . import analytics as an
@@ -26,7 +28,7 @@ SAY = {
     "delivery": ("{n} of every 100 orders are late", "हर 100 में से {n} ऑर्डर देर से पहुँचते हैं"),
     "quality": ("{n} of every 1,000 units are rejected", "हर 1,000 में से {n} नग रिजेक्ट होते हैं"),
     "machines": ("Machines stand still {n} of every 100 hours", "हर 100 घंटे में मशीनें {n} घंटे बंद रहती हैं"),
-    "cost": ("Spends ₹{n} where ₹100 is normal", "जहाँ ₹100 सामान्य है, वहाँ ₹{n} खर्च होते हैं"),
+    "cost": ("Operating cost is {n}% above the usual level", "चलाने का खर्च सामान्य स्तर से {n}% ज़्यादा है"), "cost_low": ("Operating cost is {n}% below the usual level", "चलाने का खर्च सामान्य स्तर से {n}% कम है"), "cost_ok": ("Operating cost is at the usual level", "चलाने का खर्च सामान्य स्तर पर है"),
     "output": ("Makes {n} of every 100 planned units", "योजना के हर 100 में से {n} नग बनते हैं"),
     "others": ("Other plants: {n}", "दूसरे प्लांट: {n}"),
     "t_delivery": ("Orders are late", "ऑर्डर देर से जा रहे हैं"), "t_quality": ("Too many rejects", "रिजेक्ट ज़्यादा हैं"), "t_machines": ("Machines stop too often", "मशीनें ज़्यादा बंद रहती हैं"),
@@ -90,6 +92,20 @@ def _raw(area: str, k: dict) -> tuple[float, float] | None:
 PER = {"delivery": 100, "quality": 1000, "machines": 100, "output": 100, "cost": 100}
 
 
+def _cost(index: float, lang: str) -> str:
+    """The cost index compares with the usual cost of the same products (= 100). It is a percentage, never an amount of money."""
+    d = round(index - 100)
+    return say("cost_ok" if not d else "cost" if d > 0 else "cost_low", lang, n=abs(d))
+
+
+MONTHS_HI = "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर".split()
+
+
+def long_day(d, lang: str) -> str:
+    d = date.fromisoformat(str(d)[:10])
+    return f"{d.day} {MONTHS_HI[d.month - 1] if lang == 'hi' else format(d, '%B')} {d.year}"
+
+
 def _areas(p: dict, all_: list[dict], lang: str) -> list[dict]:
     out = []
     for a, cat in AREAS.items():
@@ -103,7 +119,7 @@ def _areas(p: dict, all_: list[dict], lang: str) -> list[dict]:
             colour = "good"
         rest = [x for q in all_ if q["plant_id"] != p["plant_id"] and (x := _raw(a, q["kpis"]))] if a in ("delivery", "quality", "machines") else []
         o = sum(x[0] for x in rest) / sum(x[1] for x in rest) * PER[a] if rest else None
-        out.append({"area": a, "light": colour, "value": v, "per": PER[a], "others": o, "text": say(a, lang, n=_n(v, a in ("delivery", "machines") and v < 5)),
+        out.append({"area": a, "light": colour, "value": v, "per": PER[a], "others": o, "text": _cost(v, lang) if a == "cost" else say(a, lang, n=_n(v, a in ("delivery", "machines") and v < 5)),
                     "others_text": say("others", lang, n=_n(o)) if o is not None else None, "title": say("t_" + a, lang), "lost": (100 - c["score"]) * (c.get("weight_normalised") or 0)})
     return out
 
@@ -126,7 +142,7 @@ def plants(db: Session, f: an.Filters, lang: str = "en") -> tuple[list[dict], di
 
 
 def problems(ps: list[dict]) -> list[dict]:
-    """The areas that cost a plant the most of its score. The same order as 'points lost' in Plant Rankings."""
+    """The areas that cost a plant the most of its score. The same order as 'points lost' in Compare plants."""
     x = [{"plant_id": p["id"], "plant": p["name"], **a} for p in ps for a in p["areas"] if a["light"] in ("help", "watch")]
     return sorted(x, key=lambda a: (a["light"] != "help", -a["lost"]))
 
@@ -189,10 +205,10 @@ def why(db: Session, f: an.Filters, data: frozenset, plant_id: int, area: str, l
 # ---------------- one or two sentences on top of the detailed pages ----------------
 B = {
     "best": ("Best: {a}", "सबसे अच्छा: {a}"), "worst": ("Needs the most help: {a}", "सबसे ज़्यादा मदद चाहिए: {a}"),
-    "rej": ("Most rejects: {p} at {a}, {n} of every 1,000", "सबसे ज़्यादा रिजेक्ट: {a} में {p}, हर 1,000 में {n}"), "dear": ("Costs the most above normal: {p} at {a}, ₹{n} where ₹100 is normal", "सामान्य से सबसे महँगा: {a} में {p}, ₹100 की जगह ₹{n}"),
+    "rej": ("Most rejects: {p} at {a}, {n} of every 1,000", "सबसे ज़्यादा रिजेक्ट: {a} में {p}, हर 1,000 में {n}"), "dear": ("Costs the most above the usual level: {p} at {a}, {n}% more", "सामान्य स्तर से सबसे महँगा: {a} में {p}, {n}% ज़्यादा"),
     "out": ("{n} items will run out before new stock can arrive", "{n} चीज़ें नया माल आने से पहले खत्म हो जाएँगी"), "outone": ("{a} will run out before new stock can arrive", "{a} नया माल आने से पहले खत्म हो जाएगा"), "out1": ("First: {a}", "सबसे पहले: {a}"), "stock_ok": ("Nothing will run out soon", "अभी कुछ खत्म नहीं होगा"), "much": ("{v} is tied up in stock you do not need now", "{v} ऐसे स्टॉक में फँसे हैं जिसकी अभी ज़रूरत नहीं"),
     "people": ("People cost {v} a month, for {n} people", "{n} लोगों पर हर महीने {v} खर्च"), "ot": ("Of every ₹100, ₹{n} is overtime", "हर ₹100 में ₹{n} ओवरटाइम है"),
-    "earn": ("Of every ₹100 sold, ₹{n} is left after making the goods", "हर ₹100 की बिक्री में माल बनाने के बाद ₹{n} बचते हैं"), "save": ("Biggest possible saving: {t}", "सबसे बड़ी संभव बचत: {t}"), "upto": ("up to {v}, not proven yet", "{v} तक, अभी साबित नहीं"),
+    "earn": ("Of every ₹100 sold, ₹{n} is left after making the goods", "हर ₹100 की बिक्री में माल बनाने के बाद ₹{n} बचते हैं"), "save": ("Biggest possible saving: {t}", "सबसे बड़ी संभव बचत: {t}"), "upto": ("up to {v} a year, not proven yet", "हर साल {v} तक, अभी साबित नहीं"),
     "need": ("There are no records for this page yet", "इस पेज के लिए अभी रिकॉर्ड नहीं हैं"),
 }
 PAGES = ("rankings", "products", "root-cause", "demand", "manpower", "profit")
@@ -217,13 +233,14 @@ def page(db: Session, f: an.Filters, key: str, data: frozenset, lang: str = "en"
         if q:
             w = max(q, key=lambda r: r["rejection_rate"]); lines.append(t("rej", p=w["product"], a=w["plant"], n=_n(w["rejection_rate"] * 1000)))
         if c and "cost" in data:
-            w = max(c, key=lambda r: r["cost_index"]); lines.append(t("dear", p=w["product"], a=w["plant"], n=_n(w["cost_index"] * 100)))
+            w = max(c, key=lambda r: r["cost_index"]); lines.append(t("dear", p=w["product"], a=w["plant"], n=_n(w["cost_index"] * 100 - 100)))
     elif key == "demand" and may("stock"):
         s = demand.stock(db, f.dataset_id)
         if s.get("enough"):
             low = [i for i in s["items"] if i["status"] == "urgent"]
-            lines = [t("outone", a=low[0]["item"])] if len(low) == 1 else [t("out", n=len(low)), t("out1", a=min(low, key=lambda i: i.get("days_cover") or 0)["item"])] if low else [t("stock_ok")]
-            if not low and s.get("excess_value"):
+            old = s["count_state"] == "stale"
+            lines = [T["stock_old_t"][lang == "hi"].format(c=long_day(s["counted"], lang), n=s["count_age_days"])] if old else [t("outone", a=low[0]["item"])] if len(low) == 1 else [t("out", n=len(low)), t("out1", a=min(low, key=lambda i: i.get("days_cover") or 0)["item"])] if low else [t("stock_ok")]
+            if not old and not low and s.get("excess_value"):
                 lines.append(t("much", v=inr(s["excess_value"])))
     elif key == "manpower" and "workforce" in data:
         m = manpower.overview(db, f.dataset_id, scope=f.scope)
@@ -238,7 +255,7 @@ def page(db: Session, f: an.Filters, key: str, data: frozenset, lang: str = "en"
         o = profit.opportunities(db, f)["items"] if may("profit/opportunities") else []
         if o:
             b = max(o, key=lambda x: x.get("saving") or 0)
-            lines.append(t("save", t=b["title"]) + ", " + t("upto", v=inr(b["saving"])))
+            lines.append(t("save", t=b["title"]) + ", " + t("upto", v=inr(b.get("saving_year") or b["saving"])))
     return {"lines": lines or [t("need")], "empty": not lines}
 
 
@@ -249,9 +266,10 @@ T = {
     "stops": ("{n} in 100", "100 में {n}"), "stops_t": ("machine hours are lost", "मशीन के घंटे बेकार जाते हैं"),
     "most": ("Highest in {p}: {n}", "सबसे ज़्यादा {p} में: {n}"),
     "stock_n": ("{n} running out", "{n} खत्म होने वाले"), "stock_0": ("Enough stock", "स्टॉक काफ़ी है"),
-    "stock_t": ("{a} has {d} days left", "{a}: {d} दिन का स्टॉक बचा है"), "stock_z": ("{a} is finished", "{a} खत्म हो चुका है"),
+    "stock_t": ("{a} is expected to run out around {d}", "{a}: लगभग {d} तक खत्म होने का अनुमान"), "stock_z": ("{a} was expected to run out around {d}. Check it now", "{a}: {d} के आसपास खत्म होने का अनुमान था। अभी जाँच करें"),
+    "stock_old": ("Count again", "फिर से गिनें"), "stock_old_t": ("Last count: {c}, {n} days ago. Stock today is not known", "पिछली गिनती: {c}, {n} दिन पहले। आज का स्टॉक पता नहीं"), "stock_old_m": ("From that count, {a} was expected to run out around {d}", "उस गिनती के हिसाब से {a} लगभग {d} तक खत्म होने का अनुमान था"), "stock_old_f": ("From that count, {a} is expected to run out around {d}", "उस गिनती के हिसाब से {a} लगभग {d} तक खत्म होने का अनुमान है"),
     "stock_ex": ("{v} sits in extra stock", "{v} ज़्यादा स्टॉक में अटके हैं"), "stock_ok": ("Nothing will run out before new stock arrives", "नया माल आने से पहले कुछ खत्म नहीं होगा"),
-    "money_t": ("could be saved. Estimate, not proven", "बच सकते हैं। अनुमान है, साबित नहीं"), "money_p": ("Over {n} months of records", "{n} महीने के रिकॉर्ड पर"),
+    "money_t": ("a year could be saved. Estimate, not proven", "हर साल बच सकते हैं। अनुमान है, साबित नहीं"), "money_p": ("Largest single step, from {n} days of records", "सबसे बड़ा एक कदम, {n} दिनों के रिकॉर्ड से"),
     "left": ("₹{n} of ₹100", "₹100 में ₹{n}"), "left_t": ("is left after making the goods", "माल बनाने के बाद बचते हैं"),
     "people_t": ("a month, for {n} people", "हर महीने, {n} लोगों पर"), "people_o": ("₹{n} of every ₹100 is overtime", "हर ₹100 में ₹{n} ओवरटाइम है"),
     "power": ("{n} kWh", "{n} kWh"), "power_t": ("of electricity a month", "बिजली हर महीने"), "power_r": ("{n} of every 100 are renewable", "हर 100 में {n} अक्षय ऊर्जा से"),
@@ -285,21 +303,22 @@ def tile(db: Session, f: an.Filters, key: str, lang: str = "en", may=lambda path
         if not s.get("enough"):
             return none
         low = sorted((i for i in s["items"] if i["status"] == "urgent"), key=lambda i: i.get("days_cover") or 0)
+        if s["count_state"] == "stale":            # an old count says nothing about today, so it is never shown as today's stock
+            i = low[0] if low else None
+            return an._clean({**none, "value": len(low), "alert": True, "big": t("stock_old"), "text": t("stock_old_t", c=long_day(s["counted"], lang), n=s["count_age_days"]), "to": "/demand",
+                              "more": t("stock_old_m" if i["forecast"] == "past" else "stock_old_f", a=i["item"], d=long_day(i["runs_out"], lang)) if i and i.get("runs_out") else None})
         if low:
-            d = low[0].get("days_cover") or 0
-            return an._clean({**none, "value": len(low), "alert": True, "big": t("stock_n", n=len(low)), "text": t("stock_t", a=low[0]["item"], d=int(d)) if d >= 1 else t("stock_z", a=low[0]["item"]), "to": "/demand",
+            i = low[0]
+            return an._clean({**none, "value": len(low), "alert": True, "big": t("stock_n", n=len(low)), "text": t("stock_z" if i["forecast"] == "past" else "stock_t", a=i["item"], d=long_day(i["runs_out"], lang)), "to": "/demand",
                               "more": t("stock_ex", v=_inr(s["excess_value"], lang)) if s.get("excess_value") else None})
         return an._clean({**none, "value": 0, "big": t("stock_0"), "text": t("stock_ok"), "more": t("stock_ex", v=_inr(s["excess_value"], lang)) if s.get("excess_value") else None, "to": "/demand"})
     if key == "money":
         s = profit.summary(db, f)
         pct = None if s.get("empty") else s["total"].get("contribution_pct")
         o = profit.opportunities(db, f) if may("profit/opportunities") else {"items": []}
-        b = max((x.get("saving") or 0 for x in o["items"]), default=0)
-        left = f"{t('left', n=_n(pct * 100))} {t('left_t')}" if pct is not None else None
+        b = max((x.get("saving_year") or 0 for x in o["items"]), default=0)
         if b > 0:
-            fr = (o.get("dataset") or {}).get("freshness") or {}
-            n = round((fr.get("span_days") or 0) / 30.4) if not (f.date_from or f.date_to) else 0
-            return an._clean({**none, "value": b, "big": _inr(b, lang), "text": t("money_t"), "more": t("money_p", n=n) if n > 1 else left, "to": "/profit"})
+            return an._clean({**none, "value": b, "big": _inr(b, lang), "text": t("money_t"), "more": t("money_p", n=o["period_days"]), "to": "/profit"})
         return none if pct is None else an._clean({**none, "value": pct * 100, "big": t("left", n=_n(pct * 100)), "text": t("left_t"), "to": "/profit"})
     if key == "people":
         m = manpower.overview(db, f.dataset_id, scope=f.scope)

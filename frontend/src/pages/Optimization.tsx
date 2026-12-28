@@ -44,7 +44,7 @@ function Results({ res, onUseDate }: { res: any; onUseDate?: (d: string) => void
       </div>
       {err && <ErrorBox message={err} />}
 
-      {res.status === 'optimal' && plan && <>
+      {plan && ['optimal', 'feasible'].includes(res.status) && <>
         <section className="rounded-3xl border border-accent/25 bg-gradient-to-br from-[#1d1638] to-card p-6 md:p-7">
           <div className="flex items-center gap-2 text-xs text-accent mb-1"><Sparkles size={14} />Recommended production plan</div>
           <div className="flex flex-wrap items-end gap-x-10 gap-y-4">
@@ -89,8 +89,9 @@ function Results({ res, onUseDate }: { res: any; onUseDate?: (d: string) => void
           <p className="text-xs text-dim mt-3">All plans use the same history-based estimates, so differences are comparable but are estimates, not guaranteed savings.</p></Card>
       </>}
 
-      {res.status === 'infeasible' && <div className="rounded-3xl border border-bad/35 bg-bad/10 p-6" role="alert">
-        <div className="font-display text-3xl text-ink mb-2">This order cannot be met as specified</div>
+      {res.status === 'feasible' && <p role="status" className="text-sm text-warn">{res.message}</p>}
+      {(res.status === 'infeasible' || res.status === 'not_solved') && <div className="rounded-3xl border border-bad/35 bg-bad/10 p-6" role="alert">
+        <div className="font-display text-3xl text-ink mb-2">{res.status === 'not_solved' ? 'The plan could not be calculated' : 'This order cannot be met as specified'}</div>
         <p className="text-sm text-soft max-w-3xl">{res.message}</p>
         {res.earliest_completion && onUseDate && <div className="mt-4"><Btn onClick={() => onUseDate(res.earliest_completion)}>Set deadline to {res.earliest_completion} and re-run</Btn></div>}
         {res.constraints.length > 0 && <ul className="mt-4 text-sm text-soft space-y-1">{res.constraints.map((c: string) => <li key={c}>• {c}</li>)}</ul>}</div>}
@@ -187,7 +188,7 @@ function History() {
   return !h.data.length ? <Empty title="No optimisations yet" hint="Every run is saved here for audit." /> : (
     <div className="space-y-5"><Card><table className="w-full"><thead><tr><th>#</th><th>When</th><th>Product</th><th className="text-right">Quantity</th><th>Objective</th><th>Result</th><th className="text-right">Est. cost</th><th>Allocation</th><th>Data</th><th></th></tr></thead>
       <tbody>{h.data.map(r => <tr key={r.id}><td>{r.id}</td><td>{r.created_at.slice(0, 16).replace('T', ' ')}</td><td>{r.product}</td><td className="text-right">{fmt(r.quantity)}</td><td>{r.objective}</td>
-        <td><Badge tone={r.status === 'optimal' ? 'green' : r.status === 'infeasible' ? 'red' : 'slate'}>{r.status}</Badge></td><td className="text-right">{r.total_cost != null ? inr(r.total_cost) : '–'}</td><td className="text-xs text-muted">{r.plants.join(' · ')}</td>
+        <td><Badge tone={r.status === 'optimal' ? 'green' : r.status === 'infeasible' ? 'red' : 'slate'}>{r.status.replace('_', ' ')}</Badge></td><td className="text-right">{r.total_cost != null ? inr(r.total_cost) : '–'}</td><td className="text-xs text-muted">{r.plants.join(' · ')}</td>
         <td><Badge tone={r.data_type === 'simulated' ? 'amber' : 'green'}>{r.data_type}</Badge></td><td><Btn kind="ghost" onClick={() => api(`/api/optimizations/${r.id}`).then(setOpen).catch(e => setErr(e.message))}>Open</Btn></td></tr>)}</tbody></table></Card>
       {err && <ErrorBox message={err} />}{open && <Results key={open.id} res={open} />}</div>)
 }
@@ -196,8 +197,8 @@ export default function Optimization() {
   const [tab, setTab] = useState('Optimise')
   return (
     <div>
-      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Production Optimization</h1>
-        <p className="text-sm text-muted mt-1 max-w-3xl">Decide how many units of an order each plant should make. A mixed-integer optimiser (Google OR-Tools) respects plant approval, free capacity, quality and the deadline, then explains the plan against the alternatives. It counts units produced, before rejects, and leaves out transport; for a customer delivery use Order Allocation.</p></div>
+      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Disruption simulation</h1>
+        <p className="text-sm text-muted mt-1 max-w-3xl">Split an order between plants, and see what happens if a plant stops. A mixed-integer optimiser (Google OR-Tools) respects plant approval, free capacity, quality and the deadline, then explains the plan against the alternatives. It counts units produced, before rejects, and leaves out transport; for a customer delivery use Orders.</p></div>
       <Tabs tabs={['Optimise', 'What-if: plant outage', 'History']} value={tab} onChange={setTab} />
       {tab === 'Optimise' ? <NewRun /> : tab === 'History' ? <History /> : <WhatIf />}
     </div>)

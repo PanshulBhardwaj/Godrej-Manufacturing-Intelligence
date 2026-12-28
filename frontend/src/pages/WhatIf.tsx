@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ArrowRight, PowerOff } from 'lucide-react'
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Input, Select, Spinner } from '../components/ui'
-import { PALETTE, addDays, api, fmt, inr, pct, useFetch } from '../lib'
+import { PALETTE, addDays, api, fmt, inr, useFetch } from '../lib'
 
 type Errs = Record<string, string>
 
@@ -25,7 +25,7 @@ const Delta = ({ label, value, good }: { label: string; value: string; good: boo
 function Side({ title, s, tone }: { title: string; s: any; tone?: string }) {
   return (
     <Card title={title}>
-      {s.status === 'optimal' ? <>
+      {s.status === 'optimal' || s.status === 'feasible' ? <>
         <div className="grid grid-cols-3 gap-3 mb-4">
           <div><div className="text-xs text-muted">Est. cost</div><div className="font-display text-2xl">{inr(s.total_cost)}</div></div>
           <div><div className="text-xs text-muted">Completion</div><div className="font-display text-2xl">{s.completion.slice(5)}</div><div className="text-xs text-muted">{s.working_days} working days</div></div>
@@ -68,7 +68,7 @@ function Result({ r }: { r: any }) {
       <Card title="Which plant matters most"><p className="text-xs text-muted mb-3">{r.criticality_note}</p>
         <table className="w-full"><thead><tr><th>Plant</th><th className="text-right">Units normally</th><th>If it goes down</th><th className="text-right">Extra cost</th><th className="text-right">Extra time</th></tr></thead>
           <tbody>{r.criticality.map((x: any) => <tr key={x.plant_id}><td className="font-medium">{x.plant}</td><td className="text-right">{fmt(x.units_in_baseline)}</td>
-            <td>{x.status === 'optimal' ? <Badge tone={x.cost_delta > 1 ? 'amber' : 'green'}>{x.cost_delta > 1 ? 'order survives, costs more' : 'no impact'}</Badge> : <Badge tone="red">order fails</Badge>}</td>
+            <td>{['optimal', 'feasible'].includes(x.status) ? <Badge tone={x.cost_delta > 1 ? 'amber' : 'green'}>{x.cost_delta > 1 ? 'order survives, costs more' : 'no impact'}</Badge> : <Badge tone="red">order fails</Badge>}</td>
             <td className="text-right">{x.cost_delta != null ? (x.cost_delta > 1 ? `+${inr(x.cost_delta)}` : '–') : <span className="text-bad">short by {fmt(x.shortfall)}</span>}</td>
             <td className="text-right">{x.days_delta != null ? (x.days_delta ? `+${x.days_delta} days` : '–') : '–'}</td></tr>)}</tbody></table></Card>
       <details className="text-xs text-muted"><summary className="cursor-pointer text-accent">Method and limits</summary><ul className="list-disc ml-5 mt-2 space-y-1">{r.assumptions.map((a: string) => <li key={a}>{a}</li>)}</ul><p className="mt-2">{r.disclaimer}</p></details>

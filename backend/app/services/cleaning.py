@@ -9,7 +9,6 @@ from __future__ import annotations
 import difflib
 import re
 
-import numpy as np
 import pandas as pd
 
 from . import ingestion as ing

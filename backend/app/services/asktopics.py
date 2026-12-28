@@ -55,7 +55,7 @@ def demand_say(e, d):
         head = f"Demand for the next {d['horizon_weeks']} weeks is forecast at {n0(a)} units, {word(a / b - 1 if b else None)} in the last {d['horizon_weeks']}."
     pts = [f"{p['product']}: {p['method'].lower()} worked best. In tests on past weeks it missed by {pc(p['error'])} on average" + (f", against {pc(p['error_last_week'])} for simply repeating last week." if p["error_last_week"] else ".") for p in ok[:3]]
     return {"headline": head, "points": pts, "table": {"columns": ["Product", "Next 13 weeks", "Last 13 weeks", "Average miss", "Reliability"], "rows": [[p["product"], n0(p["next_total"]), n0(p["past_total"]), pc(p["error"]), p["reliability"]] for p in ok]},
-            "assumptions": d["notes"][:2], "missing": [f"{p['product']}: {p['why']}" for p in d["products"] if not p["enough"]], "link": {"to": "/demand", "label": "Open Demand & Stock"}}
+            "assumptions": d["notes"][:2], "missing": [f"{p['product']}: {p['why']}" for p in d["products"] if not p["enough"]], "link": {"to": "/demand", "label": "Open Inventory forecast"}}
 
 
 def stock_say(e, d):
@@ -69,16 +69,20 @@ def stock_say(e, d):
         return {"headline": "Stock cover cannot be worked out for this yet.", "points": [i["why"] for i in its[:3]]}
     if e.get("product") and len(known) == 1:
         i = known[0]
-        head = f"There are {n0(i['units'])} units of {i['item']}, enough for {i['days_cover']:.0f} days. Making more takes {i['lead_days']:.0f} days."
+        head = f"There were {n0(i['units'])} units of {i['item']} on {day(i['counted'])}, enough for {i['days_cover']:.0f} days from then. Making more takes {i['lead_days']:.0f} days."
+    elif d["count_state"] == "stale" and urgent:
+        head = f"Stock today is not known: the last count was on {day(d['counted'])}, {d['count_age_days']} days ago. From that count, {_names([i['item'] for i in urgent])} would have run out before new stock could arrive."
+    elif d["count_state"] == "stale":
+        head = f"Stock today is not known: the last count was on {day(d['counted'])}, {d['count_age_days']} days ago. At that time nothing was about to run out."
     elif urgent:
         head = f"{_names([i['item'] for i in urgent])} {'is' if len(urgent) == 1 else 'are'} likely to run out before new stock can arrive."
     else:
         head = "Nothing is likely to run out before new stock can arrive." + (f" {len(order)} {'item has' if len(order) == 1 else 'items have'} reached the level to order again." if order else "")
-    pts = [f"{i['item']}: {i['days_cover']:.0f} days left, runs out around {day(i['runs_out'])}. " + (f"{n0(i['on_order'])} are on order, due {day(i['next_delivery'])}. " if i.get("on_order") else "") + (f"Order or make about {n0(i['order_now'])} units." if i["order_now"] else "") for i in (urgent + order)[:4]]
+    pts = [f"{i['item']}: enough for {i['days_cover']:.0f} days from the count, so until about {day(i['runs_out'])}. " + (f"{n0(i['on_order'])} are on order, due {day(i['next_delivery'])}. " if i.get("on_order") else "") + (f"Order or make about {n0(i['order_now'])} units." if i["order_now"] else "") for i in (urgent + order)[:4]]
     pts += [f"{i['item']}: {n0(i['excess_units'])} units more than 90 days of use" + (f", worth {money(i['excess_value'])}." if see and i.get("excess_value") else ".") for i in over[:3]]
     lab = {"urgent": "Will run out", "order": "Order now", "excess": "Too much", "ok": "Fine", "unknown": "Not known"}
-    return {"headline": head, "points": pts, "table": {"columns": ["Item", "In stock", "Days left", "Days to restock", "Status"], "rows": [[i["item"], n0(i["units"]), n0(i.get("days_cover")), n0(i.get("lead_days")), lab.get(i["status"], i["status"])] for i in its]},
-            "assumptions": d["notes"][:3], "link": {"to": "/demand", "label": "Open Demand & Stock"}}
+    return {"headline": head, "points": pts, "table": {"columns": ["Item", "In stock", "Days of stock at the count", "Days to restock", "Status"], "rows": [[i["item"], n0(i["units"]), n0(i.get("days_cover")), n0(i.get("lead_days")), lab.get(i["status"], i["status"])] for i in its]},
+            "assumptions": d["notes"][:3], "link": {"to": "/demand", "label": "Open Inventory forecast"}}
 
 
 def suppliers_say(e, d):
@@ -92,7 +96,7 @@ def suppliers_say(e, d):
     head = f"{a['supplier']} is the most reliable supplier: {pc(a['on_time'])} on time." + (f" {z['supplier']} is the least: {pc(z['on_time'])}." if z is not a else "")
     pts = [f"{o['title']}: about {inr(o['saving_year'])} a year. {o['why']}" for o in d["opportunities"][:3]] + [f"{m['material']}: price up {pc(m['price_change'])} in three months." for m in d["materials"] if (m["price_change"] or 0) > 0.03][:3]
     return {"headline": head, "points": pts, "table": {"columns": ["Supplier", "On time", "Rejected", "Days to deliver", "Spend"], "rows": [[x["supplier"], pc(x["on_time"]), pc(x["rejects"], 1), n0(x["lead_days"]), inr(x["spend"])] for x in d["suppliers"]]},
-            "assumptions": [o["assumption"] for o in d["opportunities"][:1]] + d["notes"], "link": {"to": "/demand", "label": "Open Demand & Stock"}}
+            "assumptions": [o["assumption"] for o in d["opportunities"][:1]] + d["notes"], "link": {"to": "/demand", "label": "Open Inventory forecast"}}
 
 
 def green_say(e, d):

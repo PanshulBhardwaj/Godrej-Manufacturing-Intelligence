@@ -5,6 +5,9 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+ENVIRONMENTS = ("development", "demo", "pilot", "production")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -31,7 +34,7 @@ class Settings(BaseSettings):
     llm_allow_real_data: bool = False # figures from real (non-simulated) datasets may go to an outside AI provider
 
     # Deployment
-    environment: str = "development"  # production switches on sign-in, secure cookies and HTTPS-only rules
+    environment: str = "development"  # development | demo | pilot | production. The last two need sign-in, secure cookies and HTTPS
     first_admin_name: str = ""
     first_admin_password: str = Field("", repr=False)
     log_format: str = "text"          # text | json
@@ -52,9 +55,23 @@ class Settings(BaseSettings):
         head, sep, rest = v.partition("://")
         return f"postgresql+psycopg2://{rest}" if sep and head in ("postgres", "postgresql") else v
 
+    @field_validator("environment")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        """A typing mistake must not quietly switch sign-in off."""
+        if v.strip().lower() not in ENVIRONMENTS:
+            raise ValueError(f"ENVIRONMENT must be one of {', '.join(ENVIRONMENTS)}")
+        return v.strip().lower()
+
     @property
     def production(self) -> bool:
-        return self.environment.lower() == "production"
+        """Real use: a pilot and a live system need sign-in, secure cookies and no demo data."""
+        return self.environment in ("production", "pilot")
+
+    @property
+    def demo_data(self) -> bool:
+        """Demo records are only ever created on a development or demo system, so they cannot mix with real ones."""
+        return self.auto_seed_demo and not self.production
 
     @property
     def upload_path(self) -> Path:

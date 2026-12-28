@@ -5,11 +5,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import AuditLog, Decision, Investigation, Machine
+from ..models import AuditLog, Investigation, Machine
 from ..services import analytics as an
 from ..services import automation, causes, dashboard_causes as board, impact, investigate as iv, reasons
 from ..services import rootcause as rc
@@ -57,7 +56,7 @@ def subject(dom: Dom, f: rc.F = Depends(filters), db: Session = Depends(get_db))
 @router.get("/root-cause/plant/{pid}")
 @remembered
 def plant(pid: int, category: Literal["delivery", "operational", "quality"], f: rc.F = Depends(filters), db: Session = Depends(get_db)):
-    """What Plant Rankings shows behind a category score."""
+    """What Compare plants shows behind a category score."""
     if f.scope is not None and pid not in f.scope:
         raise ApiError(403, "not_allowed", "That plant is outside your access.")
     return board.behind_score(db, pid, category, f)

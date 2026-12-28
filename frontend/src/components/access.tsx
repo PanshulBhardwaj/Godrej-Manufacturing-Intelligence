@@ -47,6 +47,7 @@ export default function AccessSettings() {
       <div className="mt-5 pt-4 border-t border-line flex flex-wrap items-center gap-3"><Btn kind={p.enabled ? 'danger' : 'primary'} disabled={!p.enabled && !us.data.some(u => u.active && u.role === 'Administrator')}
         onClick={() => (p.enabled || confirm('From now on everyone must sign in, including you. Have you copied your Administrator key?')) && save({ enabled: !p.enabled }, p.enabled ? 'Sign-in is off.' : 'Sign-in is on.').then(() => location.reload())}>{p.enabled ? 'Stop requiring sign-in' : 'Require sign-in'}</Btn>
         <span className="text-xs text-muted">{p.enabled ? '' : 'Needs at least one active Administrator, so nobody is locked out.'}</span></div>
+      <div className="mt-4"><Check on={p.two_person} disabled={!p.enabled} set={(on: boolean) => save({ two_person: on })}>Two-person rule: whoever makes a proposal cannot approve it{!p.enabled && ' (needs sign-in)'}</Check></div>
     </Card>
 
     <Card title="What each role may see and do">

@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Callable, Iterator
 
@@ -25,6 +25,8 @@ from ..database import SessionLocal
 from ..models import AgentRun, Destination, Plant, Product
 from . import allocation as al
 from . import analytics as an
+from . import bizcal
+from .solver import SOLVED
 from . import llm
 from . import logistics as lg
 from . import profit as pf
@@ -134,7 +136,7 @@ def parse(db, question: str, context: dict | None = None) -> dict:
         if v >= 100 and not (m[2] is None and "," not in m[1] and 2020 <= v <= 2100) and "₹" not in q[max(0, m.start() - 2):m.start()]:
             e["quantity"] = int(v)
             break
-    today = date.today()
+    today = bizcal.today()
     m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", q)
     n = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(\d{4}))?", q)
     r = re.search(r"\b(\d{1,3})\s*(day|week|month)s?\b", q)
@@ -202,7 +204,7 @@ def _flt(e):
 
 
 def _due(e):
-    return date.fromisoformat(e["due_date"]) if e.get("due_date") else date.today() + timedelta(days=e["days"]) if e.get("days") else None
+    return date.fromisoformat(e["due_date"]) if e.get("due_date") else bizcal.today() + timedelta(days=e["days"]) if e.get("days") else None
 
 
 def a_rank(db, e, r):
@@ -252,7 +254,7 @@ def a_shift(db, e, r):
 
 
 def a_outage(db, e, r):
-    s = date.today()
+    s = bizcal.today()
     return scenarios.outage_scenario(db, {"dataset_id": e.get("dataset_id"), "product_id": e["product_id"], "quantity": e["quantity"], "start_date": s, "deadline": _due({k: v for k, v in e.items() if k != "days"}) or s + timedelta(days=60),
                                           "objective": "cost", "outages": [{"plant_id": e["plant_ids"][0], "start_date": s, "end_date": s + timedelta(days=(e.get("days") or 14) - 1), "remaining_output_pct": 0}]}, "assistant")
 
@@ -260,7 +262,7 @@ def a_outage(db, e, r):
 def v_allocation(db, e, r):
     """Independent re-check of the allocation against the other agents' results."""
     a, sel, lanes, issues = r["allocate"], r["eligibility"], r["lanes"], []
-    if a["status"] != "optimal":
+    if a["status"] not in SOLVED:
         return {"checks": ["No plan was produced, so none was validated."]}
     ok = {x["plant_id"] for x in sel["ranking"]}
     p, upt = a["plan"], a["request"]["units_per_truck"]
@@ -461,7 +463,7 @@ def compose(e: dict, r: dict) -> dict:
                 out["points"] += [f"{ps[-1]['plant']} is lowest at {ps[-1]['overall_score']:.1f}" + (f"; weakest on {ps[-1]['weaknesses'][0].split(':')[0].lower()}." if ps[-1]["weaknesses"] else "."), "The best plant overall is not always the best for a given product or order."]
         out["table"] = {"columns": ["Plant", "Score", "Cost index", "Accepted", "Capacity used", "Contribution"], "rows": [[p["plant"], f"{p['overall_score']:.1f}", f"{p['kpis']['cost_index']:.3f}" if p["kpis"].get("cost_index") else "n/a", _pc(p["kpis"].get("acceptance_rate"), 2),
                         _pc(p["kpis"].get("capacity_utilization")), inr(fin[p["plant_id"]]["contribution"]) if fin.get(p["plant_id"], {}).get("contribution") is not None else "n/a"] for p in ps]}
-        out["link"] = {"to": "/rankings", "label": "Open Plant Rankings"}
+        out["link"] = {"to": "/rankings", "label": "Open Compare plants"}
     elif i == "product_plant":
         d = r["eligibility"]
         rk = d["ranking"]
@@ -477,11 +479,11 @@ def compose(e: dict, r: dict) -> dict:
         out["link"] = {"to": "/selection", "label": "Open Plant Selection"}
     elif i in ("allocate", "transport"):
         d = r["allocate"]
-        out["link"] = {"to": "/allocation", "label": "Open Order Allocation to save or approve"}
+        out["link"] = {"to": "/allocation", "label": "Open Orders to save or approve"}
         out["missing"] = [f"{x['plant']}: {x['reasons'][0]}" for x in d["excluded"]]
         if e.get("pick") or e.get("by_margin"):
             return {**out, **other_option(e, d)}
-        if d["status"] != "optimal":
+        if d["status"] not in SOLVED:
             out["headline"] = d["message"]
             if d.get("earliest_full_delivery"):
                 out["points"] = [f"The whole order could be delivered by {_dt(d['earliest_full_delivery'])}."]
@@ -508,7 +510,7 @@ def compose(e: dict, r: dict) -> dict:
         out["table"] = strategy_table(d)
         out["assumptions"] = d["assumptions"]
         out["missing"] = d["notes"] + ["Demand, prices ahead, improvement costs, inventory and suppliers are not in the data, so they are not assessed."]
-        out["link"] = {"to": "/profit", "label": "Open Profit Analytics"}
+        out["link"] = {"to": "/profit", "label": "Open Profit and cost leakage"}
     elif i == "opportunities":
         d = r["opportunities"]
         if not d["items"]:
@@ -518,7 +520,7 @@ def compose(e: dict, r: dict) -> dict:
             out["headline"] = f"The largest avoidable cost: {t['title'][0].lower() + t['title'][1:]}, worth about {inr(t['saving'])} from {" to ".join(map(_dt, d['period'].split(" to ")))}."
             out["points"] = [t["action"] + " Risk: " + t["risk"], d["note"]]
             out["table"] = {"columns": ["Opportunity", "Modelled saving", "Confidence"], "rows": [[x["title"], inr(x["saving"]), x["confidence"]] for x in d["items"][:6]]}
-        out["missing"], out["link"] = d["missing"], {"to": "/profit", "label": "Open Profit Analytics"}
+        out["missing"], out["link"] = d["missing"], {"to": "/profit", "label": "Open Profit and cost leakage"}
     elif i == "contribution":
         d = r["finance"]
         ps = [p for p in d.get("products", []) if p["contribution"] is not None]
@@ -528,7 +530,7 @@ def compose(e: dict, r: dict) -> dict:
             out["headline"] = f"{ps[0]['product']} contributes the most: {inr(ps[0]['contribution'])}, {_pc(ps[0]['contribution_pct'])} of its revenue."
             out["points"] = [f"Lowest: {ps[-1]['product']} at {inr(ps[-1]['contribution'])}." if len(ps) > 1 else "", d["notes"][0]]
             out["table"] = {"columns": ["Product", "Revenue", "Manufacturing cost", "Contribution", "Share of revenue"], "rows": [[p["product"], inr(p["revenue"]), inr(p["cost"]), inr(p["contribution"]), _pc(p["contribution_pct"])] for p in ps]}
-        out["link"] = {"to": "/profit", "label": "Open Profit Analytics"}
+        out["link"] = {"to": "/profit", "label": "Open Profit and cost leakage"}
     elif i == "energy":
         d = r["finance"]
         ps = sorted((p for p in d.get("plants", []) if p["energy"] is not None), key=lambda p: p["energy"] / p["cost"])

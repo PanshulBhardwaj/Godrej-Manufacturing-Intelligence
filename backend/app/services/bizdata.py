@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -267,17 +267,17 @@ def _check(db: Session, kind: str, df: pd.DataFrame, mapping: dict, dataset_id: 
     if "plant" in mapping:
         look = ing._plant_lookup(db)
         n["plant_id"] = n["plant"].map(lambda v: look.get(ing._norm(v)) if v else None)
-        refuse(n["plant_id"].isna() & n["plant"].notna(), "plant", "unknown_plant", "This plant is not in Master Data. Add it there first.")
+        refuse(n["plant_id"].isna() & n["plant"].notna(), "plant", "unknown_plant", "This plant is not in Plants and products. Add it there first.")
     if kind == "workforce":
         from . import manpower
         n["date"] = n["date"].dt.to_period("M").dt.to_timestamp()
         known = {ing._norm(d): d for d in manpower.departments(db, dataset_id)}
         n["department"] = n["department"].map(lambda v: known.get(ing._norm(v), v[:1].upper() + v[1:]) if v else None)
         n["category"] = n["category"].map(lambda v: next((w for rx, w in CATEGORY if re.search(rx, v, re.I)), v[:1].upper() + v[1:]) if v else None)
-        if "state" in n:                       # the state comes from Master Data; the file may only confirm it
+        if "state" in n:                       # the state comes from Plants and products; the file may only confirm it
             st = {p.id: p.state for p in db.scalars(select(Plant))}
             real = n["plant_id"].map(lambda p: st.get(int(p)) if pd.notna(p) else None)
-            refuse(n["state"].notna() & real.notna() & (n["state"].map(lambda v: ing._norm(v or "")) != real.map(lambda v: ing._norm(v or ""))), "state", "state_conflict", "Master Data has another state for this plant. Correct one of them.")
+            refuse(n["state"].notna() & real.notna() & (n["state"].map(lambda v: ing._norm(v or "")) != real.map(lambda v: ing._norm(v or ""))), "state", "state_conflict", "Plants and products has another state for this plant. Correct one of them.")
         money = [f for f in mapping if fields[f]["unit"] == "money"]
         refuse(n[money].isna().all(axis=1), money[0], "missing", "There is no amount in this row.")
         n["_group"] = n["department"].astype(str) + ", " + n["category"].astype(str) + ", plant " + n["plant_id"].astype(str)
@@ -287,7 +287,7 @@ def _check(db: Session, kind: str, df: pd.DataFrame, mapping: dict, dataset_id: 
         look, col = ing._product_lookup(db), "product" if kind == "sales" else "item"
         n["product_id"] = n[col].map(lambda v: look.get(ing._norm(v)) if v else None)
         if kind == "sales":
-            refuse(n["product_id"].isna(), "product", "unknown_product", "This product is not in Master Data. Add it there first.")
+            refuse(n["product_id"].isna(), "product", "unknown_product", "This product is not in Plants and products. Add it there first.")
     # a value far from the others of its kind is probably a typing error, but only a person can know
     by = {"sales": "product_id", "stock": "item", "purchases": "material", "environment": "plant_id", "workforce": "_group"}[kind]
     for f in [f for f in mapping if fields[f]["type"] == N]:
@@ -322,7 +322,7 @@ def public(v: dict) -> dict:
 
 def report(v: dict, names: dict) -> pd.DataFrame:
     """Every problem of a file: row, field, what is wrong, what to do."""
-    fix = {"unknown_plant": "Add the plant in Master Data, or correct its name.", "unknown_product": "Add the product in Master Data, or correct its name.", "duplicate": "Nothing to do: the first one is used.", "already_there": "Nothing to do, or undo the old version first.", "future": "Check the date.", "missing": "Fill in the value.", "negative": "Check the sign.", "unreadable": "Correct the value."}
+    fix = {"unknown_plant": "Add the plant in Plants and products, or correct its name.", "unknown_product": "Add the product in Plants and products, or correct its name.", "duplicate": "Nothing to do: the first one is used.", "already_there": "Nothing to do, or undo the old version first.", "future": "Check the date.", "missing": "Fill in the value.", "negative": "Check the sign.", "unreadable": "Correct the value."}
     rows = [[i["row"], "Refused" if t == "issues" else "Warning, imported", i.get("label") or names.get(i["field"], i["field"]), i["message"], i["value"], i.get("fix") or fix.get(i["code"], "Check the source.")] for t in ("issues", "warnings") for i in v.get(t, [])]
     return pd.DataFrame(sorted(rows, key=lambda x: (x[0], x[1])), columns=["Row", "Result", "Field", "Problem", "Value in the file", "What to do"])
 

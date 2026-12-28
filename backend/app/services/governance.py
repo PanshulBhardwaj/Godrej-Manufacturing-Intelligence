@@ -90,7 +90,7 @@ def check_text(text: str, policy: dict) -> Verdict | None:
         return Verdict("blocked", "code", "I don't run commands or code.", ["Ask for the figure you need in plain words. This attempt was recorded."])
     ask = re.search(QUESTION, q)
     if not ask and _any(COMMAND, q) and not re.search(r"\b(exclud|ignor|remov|without|leav)\w* (the )?(freight|transport|logistics)", q):
-        page = ("/approvals", "Open Approvals") if re.search(r"approv|reject|sign off|authori|decision|proposal", q) else ("/allocation", "Open Order Allocation") if "order" in q else ("/master", "Open Master Data")
+        page = ("/approvals", "Open Approvals") if re.search(r"approv|reject|sign off|authori|decision|proposal", q) else ("/allocation", "Open Orders") if "order" in q else ("/master", "Open Plants and products")
         return Verdict("blocked", "action", "I can only answer questions. I can't change, approve or send anything.", ["Changes are made by a person on the page for it, by someone whose role allows it. This request was recorded."], {"to": page[0], "label": page[1]})
     if re.search(SECRETS, q):
         return Verdict("restricted", "secrets", "I can't share passwords, keys or other access details.", ["They are not available to questions at all."])

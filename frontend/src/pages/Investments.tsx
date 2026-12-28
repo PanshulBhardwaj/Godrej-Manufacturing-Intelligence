@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useApp } from '../ctx'
 import { useMe } from '../components/session'
 import { Bars, Lead, Notes, Title } from '../components/charts'
-import { Badge, Btn, Card, Empty, ErrorBox, Field, Input, Select, Spinner } from '../components/ui'
+import { Badge, Btn, Card, ErrorBox, Field, Input, Select, Spinner } from '../components/ui'
 import { Term } from '../components/help'
 import { api, fmt, inr, pct, useFetch, when } from '../lib'
 
@@ -28,7 +28,7 @@ function Result({ r }: { r: any }) {
 }
 
 export default function Investments() {
-  const { datasetId, query } = useApp(), me = useMe()
+  const { datasetId } = useApp(), me = useMe()
   const s = useFetch<any>(datasetId ? `/api/investments-start?dataset_id=${datasetId}` : null), old = useFetch<any[]>('/api/investments')
   const [os, setOs] = useState([blank()]), [c, setC] = useState({ title: '', years: '10', rate: '12', tax: '25', growth: '0', inflation: '5', budget: '' }), [r, setR] = useState<any>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   const run = async () => {
@@ -41,7 +41,7 @@ export default function Investments() {
   const C = (k: keyof typeof c, l: string, help?: string) => <Field id={'c-' + k} label={l} help={help}><Input id={'c-' + k} type={k === 'title' ? 'text' : 'number'} className="w-full" value={c[k]} onChange={e => setC({ ...c, [k]: e.target.value })} /></Field>
   const ready = os.every(o => o.name.trim().length > 1 && num(o.capex) > 0 && (num(o.saving) > 0 || num(o.units) * num(o.per_unit) !== 0))
   const use = (p: any) => { const i = os.length - 1, o = { ...os[i], per_unit: p.per_unit?.toFixed(2) ?? '', name: os[i].name || `Expand ${p.plant}` }; setOs(os.map((x, j) => j === i ? o : x)) }
-  return <div><Title t="Investments" d="Compare new capacity, automation, energy projects or a new plant. You enter the costs; the app works out whether they pay." />
+  return <div><Title t="Investment analysis" d="Compare new capacity, automation, energy projects or a new plant. You enter the costs; the app works out whether they pay." />
     <div className="space-y-5">
       <Card title="What the records already say">{s.error ? <ErrorBox message={s.error} /> : !s.data ? <Spinner /> : <><table className="w-full"><thead><tr><th>Plant</th><th className="text-right">Capacity used</th><th className="text-right">Earns per unit</th><th className="text-right">Labour a year</th><th className="text-right">Energy a year</th><th /></tr></thead><tbody>{s.data.plants.map((p: any) => <tr key={p.plant_id}><td className="font-medium">{p.plant}</td><td className="text-right">{pct(p.used, 0)}</td><td className="text-right">{p.per_unit != null ? `₹${p.per_unit.toFixed(2)}` : 'no price'}</td><td className="text-right">{inr(p.labour_year)}</td><td className="text-right">{inr(p.energy_year)}</td><td className="text-right">{p.per_unit != null && <button className="text-xs text-accent underline cursor-pointer whitespace-nowrap" onClick={() => use(p)}>Use in the form</button>}</td></tr>)}</tbody></table>
         <h3 className="text-sm font-medium text-ink mt-6">Products</h3><table className="w-full mt-1"><thead><tr><th>Product</th><th className="text-right">Margin</th><th className="text-right">Capacity used</th><th>Suggests</th></tr></thead><tbody>{s.data.products.map((p: any) => <tr key={p.product_id}><td>{p.product}</td><td className="text-right">{pct(p.margin)}</td><td className="text-right">{pct(p.used, 0)}</td><td>{p.role ?? '–'}</td></tr>)}</tbody></table></>}</Card>

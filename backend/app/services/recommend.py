@@ -16,10 +16,11 @@ from sqlalchemy.orm import Session
 
 from ..models import Plant, PlantProduct, Product, Recommendation
 from . import analytics as an
+from . import bizcal
 from . import scoring as sc
 from .analytics import ApiError
 
-WEEKMASK = "Mon Tue Wed Thu Fri Sat"   # assumption: plants run 6 days/week (as in the demo data)
+WEEKMASK = bizcal.WEEKMASK   # assumption: plants run 6 days/week (as in the demo data)
 
 CRITERIA = {
     "cost": ("Manufacturing cost", "index", [0.90, 1.15], [100, 0]),
@@ -51,7 +52,7 @@ def config() -> dict:
 
 
 def _wd(a: date, b: date) -> int:
-    return int(np.busday_count(a, b + timedelta(days=1), weekmask=WEEKMASK)) if b >= a else 0
+    return bizcal.workdays(a, b)
 
 
 def _suitability(vals: dict, weights: dict) -> dict:
@@ -86,7 +87,8 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
     weights = {**OBJECTIVES[objective][1], **(req.get("weights") or {})}
     if req.get("weights") and sum(float(v) for v in req["weights"].values()) <= 0:
         raise ApiError(422, "bad_weights", "Custom weights must include a value greater than 0.")
-    start = req.get("start_date") or date.today()
+    bizcal.use(db)
+    start = req.get("start_date") or bizcal.today()
     deadline = req.get("deadline")
     if deadline and deadline < start:
         raise ApiError(422, "bad_deadline", "The deadline is before the start date.")
@@ -128,7 +130,7 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
             eligible.append((pl, c))
     if not eligible:
         return _finish(db, req, ds, prod, qty, objective, weights, start, deadline, min_acc, (d_from, d_to), [], excluded,
-                       "No plant is eligible for this product. Check Master Data → Plant–product compatibility.", actor, persist)
+                       "No plant is eligible for this product. Check Plants and products → Plant–product compatibility.", actor, persist)
 
     results = []
     for pl, c in eligible:
@@ -157,7 +159,7 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
         work_days = math.ceil(qty / eff_daily) if eff_daily and eff_daily > 0 else None
         completion = None
         if work_days:
-            completion = np.busday_offset(start, work_days - 1, roll="forward", weekmask=WEEKMASK).astype(object)
+            completion = bizcal.after(start, work_days)
         cpu = k.get("cost_per_unit")
         acc = k.get("acceptance_rate")
 

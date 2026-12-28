@@ -87,7 +87,7 @@ function Money({ d, f }: P) {
 }
 
 function Assume({ plants }: { plants: any[] }) {
-  const { data: a, reload, error } = useFetch<any>('/api/root-cause/assumptions'), may = useMe().actions.includes('approve_decisions') && !useMe().plants
+  const { data: a, reload, error } = useFetch<any>('/api/root-cause/assumptions'), me = useMe(), may = me.actions.includes('approve_decisions') && !me.plants
   const [f, setF] = useState({ key: 'downtime_cost_hour', value: '', basis: '', plant: '' }), [err, setErr] = useState(''), [ok, setOk] = useState('')
   if (error) return <ErrorBox message={error} />
   if (!a) return <Spinner />
@@ -121,7 +121,7 @@ export default function RootCause() {
   const q = useMemo(() => { const p = new URLSearchParams({ dataset_id: String(datasetId ?? '') }); Object.entries(lk).forEach(([k, v]) => v && p.set(k, String(v))); return p.toString() }, [lk, datasetId])
   const { data: d, error, loading } = useFetch<any>(f && datasetId ? `/api/root-cause?${q}` : null)
   const go = (t: string) => { setParams(t === 'Overview' ? {} : { tab: t }, { replace: true }); window.scrollTo({ top: 0, behavior: 'auto' }) }
-  const T = <Title t="Root Cause Intelligence" d="What lies behind downtime, late orders and rejects: what the records show, how sure that is, and what to look into first." />
+  const T = <Title t="Root cause analysis" d="What lies behind downtime, late orders and rejects: what the records show, how sure that is, and what to look into first." />
   if (error || o.error) return <>{T}<ErrorBox message={(error || o.error)!} />{f && <div className="mt-3"><Btn kind="ghost" onClick={() => setF({ ...BLANK })}>Clear filters</Btn></div>}</>
   if (!d || !o.data || !f) return <>{T}<Spinner label="Adding up the records…" /></>
   const S = (k: keyof F, l: string, xs: [any, string][]) => xs.length === 0 ? null : <label className="flex flex-col gap-1 text-xs text-muted">{l}<Select value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value, ...(k === 'plant' ? { machine: '' } : {}) })}><option value="">All</option>{xs.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</Select></label>

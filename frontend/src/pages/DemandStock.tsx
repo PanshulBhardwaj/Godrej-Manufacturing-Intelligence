@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../ctx'
 import { useMe } from '../components/session'
-import { ForecastChart, Lead, Notes, Title } from '../components/charts'
+import { ForecastChart, Notes, Title } from '../components/charts'
 import { Badge, Card, Empty, ErrorBox, Select, Spinner, Stat, Tabs } from '../components/ui'
 import { day, fmt, inr, pct, useFetch } from '../lib'
 
 const REL: Record<string, [string, any]> = { good: ['Reliable', 'green'], usable: ['Usable', 'amber'], weak: ['Weak', 'red'] }
 const ST: Record<string, [string, any]> = { urgent: ['Will run out', 'red'], order: ['Order now', 'amber'], excess: ['Too much', 'navy'], ok: ['Fine', 'green'], unknown: ['Not known', 'slate'] }
 const change = (x: any) => { if (!x.past_total) return '–'; const c = Math.round((x.next_total / x.past_total - 1) * 100); return c ? `${c > 0 ? '+' : '−'}${Math.abs(c)}%` : 'same' }
-const NoData = ({ t, why }: { t: string; why: string }) => <Empty title={t} hint={<>{why} <Link className="text-accent underline" to="/data">Open Data Management</Link></>} />
+const NoData = ({ t, why }: { t: string; why: string }) => <Empty title={t} hint={<>{why} <Link className="text-accent underline" to="/data">Open Import and validate data</Link></>} />
 
 function Demand() {
   const { datasetId } = useApp()
@@ -37,12 +37,13 @@ function Stock() {
   if (!d.items.length) return <NoData t="No stock counts" why={d.why} />
   const act = d.items.filter((i: any) => ['urgent', 'order'].includes(i.status))
   return <div className="space-y-5">
-    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><Stat label="Needs restocking" value={act.length} sub={act.length ? act.map((i: any) => i.item).slice(0, 3).join(', ') : 'nothing right now'} tone={act.length ? 'text-warn' : ''} /><Stat label="Money in stock" value={inr(d.value)} sub={d.unvalued ? `${d.unvalued} items have no value on file` : 'all items valued'} /><Stat label="In excess stock" value={inr(d.excess_value)} sub="more than 90 days of sales" /><Stat label="Last counted" value={<span className="text-[1.5rem]">{day(d.counted)}</span>} /></div>
+    <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><Stat label="Needs restocking" value={act.length} sub={act.length ? act.map((i: any) => i.item).slice(0, 3).join(', ') : 'nothing right now'} tone={act.length ? 'text-warn' : ''} /><Stat label="Money in stock" value={inr(d.value)} sub={d.unvalued ? `${d.unvalued} items have no value on file` : 'all items valued'} /><Stat label="In excess stock" value={inr(d.excess_value)} sub="more than 90 days of sales" /><Stat label="Last counted" value={<span className="text-[1.5rem]">{day(d.counted)}</span>} sub={`${d.count_age_days} days ago`} tone={d.count_state === 'stale' ? 'text-warn' : ''} /></div>
+    {d.count_state === 'stale' && <p role="status" className="rounded-2xl border border-warn/40 bg-warn/10 p-4 text-sm text-soft"><span className="text-warn font-medium">Stock today is not known.</span> The last count was on {day(d.counted)}, {d.count_age_days} days ago. The table shows that count and what it predicted. Load a new count before you order.</p>}
     <div className="flex flex-wrap gap-4 items-end"><label className="text-xs text-muted flex flex-col gap-1">Avoid shortages in<Select value={service} onChange={e => setService(e.target.value)}>{[['0.9', '90% of order cycles'], ['0.95', '95% of order cycles'], ['0.98', '98% of order cycles'], ['0.99', '99% of order cycles']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
       <label className="text-xs text-muted flex flex-col gap-1">Orders are placed every<Select value={days} onChange={e => setDays(e.target.value)}>{[['7', 'week'], ['14', 'two weeks'], ['30', 'month']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label></div>
-    <Card><table className="w-full"><thead><tr><th>Item</th><th>Status</th><th className="text-right">In stock</th><th className="text-right">Days left</th><th className="text-right">Days to restock</th><th>On order</th><th className="text-right">Order when below</th><th className="text-right">Order now</th><th className="text-right">Excess</th></tr></thead>
+    <Card><table className="w-full"><thead><tr><th>Item</th><th>Status</th><th className="text-right">Counted on {day(d.counted)}</th><th>Expected to run out</th><th className="text-right">Days to restock</th><th>On order</th><th className="text-right">Order when below</th><th className="text-right">Order now</th><th className="text-right">Excess</th></tr></thead>
       <tbody>{d.items.map((i: any) => <tr key={i.item}><td><span className="font-medium">{i.item}</span><span className="block text-xs text-muted">{i.type}</span></td><td><Badge tone={ST[i.status][1]}>{ST[i.status][0]}</Badge></td><td className="text-right">{fmt(i.units)}</td>
-        {i.status === 'unknown' ? <td colSpan={6} className="text-xs text-muted min-w-[18rem]">{i.why}</td> : <><td className="text-right">{fmt(i.days_cover)}</td><td className="text-right">{fmt(i.lead_days)}</td><td className="text-xs text-soft">{i.on_order ? <>{fmt(i.on_order)}{i.next_delivery && <span className="block text-muted">due {day(i.next_delivery)}</span>}</> : '–'}</td><td className="text-right">{fmt(i.order_point)}</td><td className="text-right font-medium">{i.order_now ? fmt(i.order_now) : '–'}</td><td className="text-right">{i.excess_units && i.status === 'excess' ? inr(i.excess_value) : '–'}</td></>}</tr>)}</tbody></table></Card>
+        {i.status === 'unknown' ? <td colSpan={6} className="text-xs text-muted min-w-[18rem]">{i.why}</td> : <><td>{i.runs_out ? <>{day(i.runs_out)}{i.forecast === 'past' && <span className="block text-xs text-warn">that day has passed</span>}</> : '–'}</td><td className="text-right">{fmt(i.lead_days)}</td><td className="text-xs text-soft">{i.on_order ? <>{fmt(i.on_order)}{i.next_delivery && <span className="block text-muted">due {day(i.next_delivery)}</span>}</> : '–'}</td><td className="text-right">{fmt(i.order_point)}</td><td className="text-right font-medium">{i.order_now ? fmt(i.order_now) : '–'}</td><td className="text-right">{i.excess_units && i.status === 'excess' ? inr(i.excess_value) : '–'}</td></>}</tr>)}</tbody></table></Card>
     <p className="text-xs text-muted">These are suggestions. The app never places an order.</p><Notes items={d.notes} /></div>
 }
 

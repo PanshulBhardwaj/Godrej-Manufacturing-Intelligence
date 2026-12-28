@@ -163,7 +163,7 @@ def sc_name(k: str) -> str:
 
 
 def explain(db: Session, f: an.Filters, plant_id: int | None, cats: list[str], numbers: list[float] = ()) -> dict:
-    """Same data, dates, weights and scales as Plant Rankings with the same filters."""
+    """Same data, dates, weights and scales as Compare plants with the same filters."""
     df, ds = an.load_frame(db, an.Filters(**{**f.__dict__, "plant_ids": []}))
     cur = an.slice_dates(df, f.date_from, f.date_to)
     if cur.empty:

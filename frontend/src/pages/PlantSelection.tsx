@@ -192,7 +192,7 @@ export default function PlantSelection() {
   const [tab, setTab] = useState('New ranking')
   return (
     <div>
-      <div className="mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Plant Selection</h1>
+      <div className="mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Plant selection</h1>
         <p className="text-sm text-soft mt-1">Which plant should make a specific product? This is separate from overall plant performance: a plant must be approved for the product, have free capacity and meet the quality requirement before it is ranked.</p></div>
       <Tabs tabs={['New ranking', 'History']} value={tab} onChange={setTab} />
       {tab === 'New ranking' ? <NewRequest /> : <History />}

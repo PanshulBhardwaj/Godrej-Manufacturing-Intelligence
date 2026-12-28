@@ -1,13 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Route, Routes, Navigate, useLocation, Link } from 'react-router-dom'
-import { Target, ALargeSmall, Asterisk, Factory, HelpCircle, Home as House, LayoutGrid, Loader2, MessageCircleQuestion, Settings as Cog, UploadCloud, X } from 'lucide-react'
+import { Target, ALargeSmall, ClipboardCheck, Asterisk, Factory, HelpCircle, Home as House, LayoutGrid, Loader2, MessageCircleQuestion, Settings as Cog, UploadCloud, X } from 'lucide-react'
 import { useApp } from './ctx'
 import { useMe } from './components/session'
 import { PageHelp } from './components/help'
 import { useBusy, usePoll } from './lib'
 import { Select, Badge, Spinner, ErrorBox } from './components/ui'
 import { Glide, Safe, Short, SlideNav } from './components/simple'
-import { Prefs, setPrefs, usePrefs, useWords } from './prefs'
+import { nameOf, PLACES, Prefs, setPrefs, usePrefs, useWords, word } from './prefs'
 import Home from './pages/Home'
 
 const Overview = lazy(() => import('./pages/Overview'))
@@ -45,15 +45,9 @@ const Guide = lazy(() => import('./pages/Guide'))
 const RootCause = lazy(() => import('./pages/RootCause'))
 const Investigations = lazy(() => import('./pages/Investigations'))
 
-const GROUPS = [
-  { name: 'Dashboard', items: [['/overview', 'Overview'], ['/rankings', 'Plant Rankings'], ['/plants', 'Plant Analytics'], ['/products', 'Product Analysis'], ['/root-cause', 'Root Cause'], ['/demand', 'Demand & Stock'], ['/manpower', 'Manpower'], ['/sustainability', 'Sustainability']] },
-  { name: 'Ask', items: [['/ask', 'Ask a question']] },
-  { name: 'Automate', items: [['/automations', 'Automations'], ['/investigations', 'Investigations'], ['/approvals', 'Approvals']] },
-  { name: 'Decide', items: [['/choose', 'Best plant'], ['/allocation', 'Order Allocation'], ['/selection', 'Plant Selection'], ['/optimization', 'Production Optimization']] },
-  { name: 'Profit', items: [['/profit', 'Profit Analytics'], ['/maximise', 'Company Profit'], ['/investments', 'Investments'], ['/decisions', 'Decisions']] },
-  { name: 'Trust', items: [['/backtest', 'Backtest & Impact'], ['/robustness', 'Robustness Check']] },
-  { name: 'Data', items: [['/data', 'Data Management'], ['/master', 'Master Data'], ['/logistics', 'Logistics & Prices']] },
-]
+/** The same four sections and the same names as under More. */
+const GROUPS = [{ name: 'Home', items: [['/home', 'Home']] }, { name: 'Ask', items: [['/ask', 'Ask']] },
+  ...(['g_decide', 'g_look', 'g_follow', 'g_set'] as const).map(g => ({ name: word('en', g), items: PLACES.filter(p => p[1] === g && !['/problems', '/guide', '/settings'].includes(p[0])).map(p => [p[0], nameOf(p[0])]) }))]
 
 /** How the app looks and which records it shows. One place instead of a row of controls on every page. */
 function Display() {
@@ -68,19 +62,19 @@ function Display() {
       <label className="block text-sm text-muted">{t('records')}<Select value={datasetId ?? ''} onChange={e => setDatasetId(Number(e.target.value))} className="mt-1.5 w-full !py-2.5">{datasets.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></label></div>}</div>
 }
 
-const TABS = [['/home', 'home', House], ['/choose', 'choose', Target], ['/my-plants', 'plants', Factory], ['/ask', 'ask', MessageCircleQuestion], ['/add', 'add', UploadCloud], ['/more', 'more', LayoutGrid]] as const
+const TABS = [['/home', 'home', House], ['/choose', 'choose', Target], ['/my-plants', 'plants', Factory], ['/ask', 'ask', MessageCircleQuestion], ['/approvals', 'approvals', ClipboardCheck], ['/more', 'more', LayoutGrid]] as const
 
 function Simple({ busy, waiting, children }: { busy: boolean; waiting: number; children: any }) {
   const { dataset } = useApp(), me = useMe(), { t } = useWords(), { pathname } = useLocation(), tabs = TABS.filter(([to]) => me.pages.includes(to))
-  const on = tabs.find(([to]) => pathname === to || pathname.startsWith(to + '/'))?.[0] ?? (pathname === '/data' ? '/add' : '/more')
+  const on = tabs.find(([to]) => pathname === to || pathname.startsWith(to + '/'))?.[0] ?? '/more'
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   return <div className="relative z-10 min-h-screen px-4 md:px-6 pb-32 md:pb-16"><Loading on={busy} />
     <header className="sticky top-0 z-40 pt-3 md:pt-4 flex items-center gap-3 max-w-6xl mx-auto"><Link to="/home" aria-label={t('home')} className="press h-12 w-12 rounded-full bg-white grid place-items-center text-black shrink-0"><Asterisk size={24} strokeWidth={2.2} /></Link>
-      <SlideNav on={on} className="relative hidden md:flex bar rounded-full p-1.5 mx-auto" item="rounded-full px-4 lg:px-5 py-2.5 gap-2" tabs={tabs.map(([to, k, I]) => ({ to, label: t(k), I, dot: k === 'more' && waiting > 0 }))} />
-      <span className="flex-1 md:hidden" /><Display /></header>
+      <SlideNav on={on} className="relative hidden md:flex bar rounded-full p-1.5 mx-auto" item="rounded-full px-4 lg:px-5 py-2.5 gap-2" tabs={tabs.map(([to, k, I]) => ({ to, label: t(k), I, dot: k === 'approvals' && waiting > 0 }))} />
+      <span className="flex-1 md:hidden" />{me.pages.includes('/add') && <Link to="/add" aria-label={t('add')} title={t('add')} className="press bar h-12 rounded-full px-3.5 lg:px-4 inline-flex items-center gap-2 text-ink"><UploadCloud size={20} aria-hidden /><span className="max-lg:hidden">{t('add')}</span></Link>}<Display /></header>
     {dataset && dataset.data_type !== 'actual' && <p className="text-center text-warn text-sm mt-4">{t('practice')}</p>}
     <div className="mt-6 md:mt-10 max-w-6xl mx-auto"><Glide order={tabs.findIndex(([to]) => to === on)}>{children}</Glide></div>
-    <SlideNav on={on} className="md:hidden fixed inset-x-3 bottom-3 z-40 bar rounded-[1.9rem] p-1.5 flex" item="flex-1 min-w-0 rounded-[1.5rem] py-2 flex-col gap-0.5 text-[11px] leading-tight text-center" tabs={tabs.map(([to, k, I]) => ({ to, label: t(k), I, dot: k === 'more' && waiting > 0 }))} /></div>
+    <SlideNav on={on} className="md:hidden fixed inset-x-3 bottom-3 z-40 bar rounded-[1.9rem] p-1.5 flex" item="flex-1 min-w-0 rounded-[1.5rem] py-2 flex-col gap-0.5 text-[11px] leading-tight text-center" tabs={tabs.map(([to, k, I]) => ({ to, label: t(k), I, dot: k === 'approvals' && waiting > 0 }))} /></div>
 }
 
 const Loading = ({ on }: { on: boolean }) => <div className={`fixed inset-x-0 top-0 h-0.5 bg-purple z-50 transition-opacity duration-150 ${on ? 'opacity-100 animate-pulse' : 'opacity-0'}`} role="status" aria-label={on ? 'Loading' : undefined} />
@@ -143,21 +137,21 @@ export default function App() {
       <div className="max-w-[1600px] mx-auto">
         <Loading on={busy} />
         {dataset?.data_type !== 'actual' && <div className="mb-3 rounded-full border border-warn/30 bg-warn/10 text-warn text-xs font-medium px-5 py-1.5 text-center">
-          Practice figures. These are simulated, not real Godrej results.
+          {word('en', 'practice')}
         </div>}
         <header className="flex items-center gap-3 flex-wrap relative z-40">
           <Link to="/overview" aria-label="Godrej Manufacturing Intelligence home" className="h-12 w-12 rounded-full bg-white grid place-items-center text-black shrink-0"><Asterisk size={24} strokeWidth={2.2} /></Link>
           <nav aria-label="Main" className="flex-1 flex justify-center gap-2 flex-wrap">
             {groups.map(g => {
               const active = group?.name === g.name
-              return <NavLink key={g.name} to={g.items[0][0]} className={`rounded-full px-4 xl:px-6 py-2.5 md:py-3 text-sm border transition-colors duration-150 ${active ? 'bg-white text-black border-white font-medium' : 'bar text-soft hover:text-ink'}`}>{g.name}{g.name === 'Automate' && running > 0 && <Loader2 size={13} className="inline ml-2 animate-spin" aria-label={`${running} running`} />}{g.name === 'Automate' && waiting > 0 && <span className="ml-2 rounded-full bg-orange text-black text-xs font-medium px-1.5 py-0.5" aria-label={`${waiting} waiting for approval`}>{waiting}</span>}</NavLink>
+              return <NavLink key={g.name} to={g.items[0][0]} className={`rounded-full px-4 xl:px-5 py-2.5 md:py-3 text-sm border transition-colors duration-150 ${active ? 'bg-white text-black border-white font-medium' : 'bar text-soft hover:text-ink'}`}>{g.name}{g.name === word('en', 'g_follow') && running > 0 && <Loader2 size={13} className="inline ml-2 animate-spin" aria-label={`${running} running`} />}{g.name === word('en', 'g_follow') && waiting > 0 && <span className="ml-2 rounded-full bg-orange text-black text-xs font-medium px-1.5 py-0.5" aria-label={`${waiting} waiting for approval`}>{waiting}</span>}</NavLink>
             })}
           </nav>
           <NavLink to="/guide" aria-label="Guide and explanations" title="Guide" className={({ isActive }) => `h-12 w-12 rounded-full border grid place-items-center transition-colors duration-150 ${isActive ? 'bg-white text-black border-white' : 'bar text-soft hover:text-ink'}`}><HelpCircle size={19} /></NavLink>
           <NavLink to="/settings" aria-label="Settings" className={({ isActive }) => `h-12 w-12 rounded-full border grid place-items-center transition-colors duration-150 ${isActive ? 'bg-white text-black border-white' : 'bar text-soft hover:text-ink'}`}><Cog size={19} /></NavLink><Display />
         </header>
 
-        {group && <div className="flex items-center gap-2 flex-wrap mt-4 pl-1" aria-label={`${group.name} pages`}>
+        {group && <div role="group" className="flex items-center gap-2 flex-wrap mt-4 pl-1" aria-label={`${group.name} pages`}>
           {group.items.map(([to, label]) => <NavLink key={to} to={to} className={({ isActive }) => `rounded-full px-4 py-1.5 text-[13px] transition-colors duration-150 ${isActive ? 'bg-purple/20 text-ink border border-purple/60' : 'text-muted hover:text-ink border border-transparent'}`}>{label}{to === '/approvals' && waiting > 0 && ` (${waiting})`}</NavLink>)}
           <div className="ml-auto flex items-center gap-2 flex-wrap">
             <label className="text-xs text-muted" htmlFor="ds">Choose dataset:</label>

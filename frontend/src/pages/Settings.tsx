@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../ctx'
 import { Btn, Card, ErrorBox, Input, Spinner } from '../components/ui'
-import { api, getToken, useFetch } from '../lib'
+import { api, day, getToken, useFetch } from '../lib'
 import AccessSettings from '../components/access'
 import { signOut, useMe } from '../components/session'
 import System from '../components/System'
@@ -19,6 +19,16 @@ function Rules({ admin, run }: { admin: boolean; run: (f: () => Promise<any>, ok
   const I = (k: string, l: string, d: string, a: number, b: number) => <label className="block text-sm text-soft">{l}<Input type="number" min={a} max={b} className="w-24 ml-3" disabled={!admin} value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /><span className="block text-xs text-muted mt-1">{d}</span></label>
   return <Card title="When data can be trusted"><div className="space-y-4">{I('min_coverage', 'Least data for a score (%)', 'A plant with data for less of the scoring weight gets no score and no rank.', 50, 100)}{I('aging_after', 'Data counts as aging after (days)', 'A light notice appears.', 0, 364)}{I('stale_after', 'Data counts as stale after (days)', 'A clear warning appears at the top of every page with scores.', 1, 365)}</div>
     {admin && <div className="flex gap-2 mt-4"><Btn onClick={() => run(() => api('/api/settings/rules', { method: 'PUT', body: { min_coverage: Number(v.min_coverage) / 100, aging_after: Number(v.aging_after), stale_after: Number(v.stale_after) } }), 'Saved.')}>Save</Btn><Btn kind="ghost" onClick={() => setV({ ...r.data.defaults, min_coverage: Math.round(r.data.defaults.min_coverage * 100) })}>Reset to defaults</Btn></div>}</Card>
+}
+
+/** Days on which no plant runs. Plans and approvals leave them out of the capacity. */
+function Calendar({ admin, run }: { admin: boolean; run: (f: () => Promise<any>, ok: string) => void }) {
+  const c = useFetch<any>('/api/calendar'), [d, setD] = useState('')
+  if (!c.data) return c.error ? <ErrorBox message={c.error} /> : null
+  const days: string[] = c.data.closed, save = (l: string[]) => run(async () => { await api('/api/calendar', { method: 'PUT', body: { closed: l } }); setD(''); c.reload() }, 'Calendar saved. Plans use it from now on.')
+  return <Card title="Production calendar"><p className="text-sm text-soft">Plants run {c.data.week}. Add public holidays and planned shutdowns, so that no plan counts on those days. None are assumed.</p>
+    {days.length > 0 ? <ul className="flex flex-wrap gap-2 mt-3">{days.map(x => <li key={x} className="rounded-full border border-line bg-card2 pl-4 pr-1 py-1 text-sm text-soft flex items-center gap-2">{day(x)}{admin && <button type="button" aria-label={`Remove ${day(x)}`} onClick={() => save(days.filter(y => y !== x))} className="h-7 w-7 rounded-full grid place-items-center hover:bg-white/10 cursor-pointer">×</button>}</li>)}</ul> : <p className="text-sm text-muted mt-3">No closed days are entered.</p>}
+    {admin && <div className="flex flex-wrap items-end gap-3 mt-4"><label className="text-xs text-muted flex flex-col gap-1.5">Closed day<Input type="date" value={d} onChange={e => setD(e.target.value)} /></label><Btn disabled={!d || days.includes(d)} onClick={() => save([...days, d])}>Add closed day</Btn></div>}</Card>
 }
 
 export default function SettingsPage() {
@@ -40,11 +50,12 @@ export default function SettingsPage() {
       {err && <ErrorBox message={err} />}{msg && <div className="text-sm text-good bg-good/15 border border-good/30 rounded-xl px-3 py-2">{msg}</div>}
       {me.controlled && <Card title={me.name} action={<Btn kind="ghost" onClick={signOut}>Sign out</Btn>}><p className="text-sm text-soft">{me.role}{me.plant_names ? `, for ${me.plant_names.join(', ')}` : ''}. You can see {me.data.join(', ')}.</p><Password /></Card>}
       {admin && <><AccessSettings /><System /></>}
+      <Calendar admin={admin} run={run} />
       <Card title="Scoring weights">
         <p className="text-sm text-soft mb-3">Choose how much each category counts toward the overall plant score. Weights do not have to add up to 100; they are re-balanced automatically. A category with weight 0 is ignored. Rankings update immediately after saving.</p>
         <table className="w-full"><tbody>{Object.keys(w.data.defaults).map(k => <tr key={k}><td className="w-56">{w.data.labels[k]}</td>
           <td><input type="range" min={0} max={100} value={vals[k] ?? 0} onChange={e => setVals({ ...vals, [k]: Number(e.target.value) })} className="w-full" aria-label={w.data.labels[k]} /></td>
-          <td className="w-24"><Input type="number" min={0} max={100} className="w-20" value={vals[k] ?? 0} onChange={e => setVals({ ...vals, [k]: Number(e.target.value) })} /></td>
+          <td className="w-24"><Input type="number" aria-label={`${w.data.labels[k]}, exact value`} min={0} max={100} className="w-20" value={vals[k] ?? 0} onChange={e => setVals({ ...vals, [k]: Number(e.target.value) })} /></td>
           <td className="w-20 text-muted text-xs">{total > 0 ? ((vals[k] || 0) / total * 100).toFixed(1) : 0}% effective</td></tr>)}</tbody></table>
         {admin && <div className="flex gap-2 mt-3"><Btn onClick={() => run(() => api('/api/settings/weights', { method: 'PUT', body: { weights: vals } }).then(r => setVals(r.weights)), 'Weights saved.')} disabled={total <= 0}>Save weights</Btn>
           <Btn kind="ghost" onClick={() => setVals(w.data.defaults)}>Reset to defaults</Btn></div>}

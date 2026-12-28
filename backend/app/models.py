@@ -258,6 +258,22 @@ class OrderAllocation(Base):
     order = relationship("CustomerOrder", back_populates="allocations")
 
 
+class OrderApproval(Base):
+    """One row per approved order. The primary key lets the database itself refuse a second approval of the same order."""
+    __tablename__ = "order_approvals"
+    order_id: Mapped[int] = mapped_column(ForeignKey("customer_orders.id"), primary_key=True, autoincrement=False)
+    actor: Mapped[str | None] = mapped_column(String(120))
+    plan_key: Mapped[str | None] = mapped_column(String(64))
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class CapacityLock(Base):
+    """One row per dataset. Everything that books or releases capacity updates this row first, so bookings happen one after another."""
+    __tablename__ = "capacity_locks"
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), primary_key=True, autoincrement=False)
+    turns: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Decision(Base):
     """Closed loop: recommendation -> human decision -> actual outcome."""
     __tablename__ = "decisions"

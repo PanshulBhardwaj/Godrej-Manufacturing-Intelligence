@@ -234,7 +234,7 @@ DEMO_DATASETS = [
     ("Demo - Malanpur disruption scenario (Jan-Sep 2026)", "disruption",
      "SIMULATED. Same plants; Malanpur suffers a reliability problem from July, Chengalpattu improves. Use it to see rankings change."),
     ("Demo - Five-plant network (Jan-Sep 2026)", "network",
-     "SIMULATED. Adds Pondicherry and Guwahati, with a simulated order book. Use it for Order Allocation and Profit Analytics."),
+     "SIMULATED. Adds Pondicherry and Guwahati, with a simulated order book. Use it for Orders and Profit and cost leakage."),
 ]
 
 
