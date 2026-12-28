@@ -64,7 +64,7 @@ def _primary(s, x, P, objective):
     if objective == "time":
         t = s.NumVar(0, s.infinity(), "T")
         for i, p in enumerate(P):
-            s.Add(x[i] <= p["eff"] * t)
+            s.Add(x[i] <= p.get("eff_t", p["eff"]) * t)
         return t
     if objective == "balance":
         u = s.NumVar(0, 1, "u")
@@ -98,12 +98,20 @@ def _solve(P, net, min_batch, objective):
     return q
 
 
+def _days(p, v):
+    """Working days plant p needs for v units; an outage that starts before it finishes adds its lost days."""
+    work, lost = v / p["eff"], p.get("lost_equiv", 0)
+    if lost and p.get("out_off", 0) < work:
+        work += lost                     # rounded once, so a plan inside capacity can never end after the window
+    return max(1, math.ceil(work - 1e-9))
+
+
 def _plan_metrics(P, q, net, start, win_days):
     used = [(p, v) for p, v in zip(P, q) if v > 0]
     if not used:
         return None
     cost = sum(p["cost"] * v for p, v in used)
-    days = max(math.ceil(v / p["eff"]) for p, v in used)
+    days = max(_days(p, v) for p, v in used)
     rej_ok = all(p["rej"] is not None for p, _ in used)
     return {"total_cost": cost, "avg_unit_cost": cost / net, "working_days": days,
             "completion": str(np.busday_offset(start, days - 1, roll="forward", weekmask=rc.WEEKMASK).astype(object)),
@@ -123,7 +131,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     inv = float(req.get("inventory_on_hand") or 0)
     if qty <= 0 or inv < 0:
         raise ApiError(422, "bad_quantity", "Quantity must be positive and inventory cannot be negative.")
-    net = max(0.0, qty - inv)
+    net = float(max(0, math.ceil(qty - inv - 1e-9)))   # whole units, rounded up so the order is never short
     start = req.get("start_date") or date.today()
     deadline = req.get("deadline")
     if deadline and deadline < start:
@@ -134,7 +142,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
 
     base = rc.recommend(db, {"dataset_id": req.get("dataset_id"), "product_id": prod.id, "quantity": max(net, 1.0), "start_date": start,
                              "deadline": window_end, "min_acceptance_pct": req.get("min_acceptance_pct"), "objective": "balanced",
-                             "history_from": req.get("history_from"), "history_to": req.get("history_to"), "_allow_partial": True},
+                             "history_from": req.get("history_from"), "history_to": req.get("history_to"), "_allow_partial": True, "_ignore_commitments": req.get("_ignore_commitments")},
                        persist=False)
     excluded = list(base["excluded"])
     P = []
@@ -156,6 +164,31 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
                   "risk": (100 - float(np.mean(rel))) / 100 if rel else 0.5, "overall_rank": r["overall_plant_rank"], "row": r})
 
     wd_window = rc._wd(start, window_end)
+    notes_out = []
+    seen: dict[int, dict] = {}           # plant -> {day: worst share of output lost}; overlapping entries are not counted twice
+    for o in (req.get("outages") or []):
+        p = next((x for x in P if x["plant_id"] == o["plant_id"]), None)
+        if p is None:
+            notes_out.append(f"Outage ignored: plant {o['plant_id']} is not eligible for this product, so it was not in the plan anyway.")
+            continue
+        a, b = max(start, o["start_date"]), min(window_end, o["end_date"])
+        rem = float(o.get("remaining_output_pct", 0)) / 100.0
+        days_hit, le = seen.setdefault(p["plant_id"], {}), 0.0
+        for n in range((b - a).days + 1 if b >= a else 0):
+            d = a + timedelta(days=n)
+            if d.weekday() != 6 and (1 - rem) > days_hit.get(d, 0):
+                le += (1 - rem) - days_hit.get(d, 0)
+                days_hit[d] = 1 - rem
+        if le <= 0:
+            notes_out.append(f"{p['plant']}: the outage falls outside the planning window, so it has no effect.")
+            continue
+        lost_units = min(p["cap"], p["eff"] * le)
+        p["lost_equiv"] = p.get("lost_equiv", 0) + le
+        p["lost_units"] = p.get("lost_units", 0) + lost_units
+        p["cap"] = max(0.0, p["cap"] - lost_units)
+        p["out_off"] = max(0, rc._wd(start, a) - 1) if a > start else 0
+        p["eff_t"] = p["cap"] / max(wd_window, 1) if p["cap"] > 0 else 1e-9
+        notes_out.append(f"{p['plant']} loses about {le:.0f} working days ({lost_units:,.0f} units of capacity) to the outage.")
     out = {"dataset": base["dataset"], "product": base["product"],
            "request": {"quantity": qty, "inventory_on_hand": inv, "net_quantity": net, "objective": objective, "objective_label": OBJECTIVES[objective],
                        "start_date": str(start), "deadline": str(deadline) if deadline else None, "planning_window_end": str(window_end),
@@ -165,6 +198,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
            "excluded": excluded, "allocation": [], "alternatives": [], "constraints": [], "explanation": [], "status": "optimal",
            "disclaimer": "Estimates from historical performance; not a quote, a booking or a guarantee of savings.", "assumptions": config()["assumptions"]}
 
+    out["outage_notes"] = notes_out
     if net == 0:
         out.update(status="no_production_needed", message="Inventory on hand already covers the order; nothing needs to be produced.")
         return _save(db, out, prod, actor, persist)
@@ -175,7 +209,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     total_cap = sum(p["cap"] for p in P)
     if total_cap < net:
         eff_sum = sum(p["eff"] for p in P)
-        need = math.ceil(net / eff_sum) if eff_sum else None
+        need = next((n for n in range(1, 3000) if sum(p["eff"] * max(0.0, n - p.get("lost_equiv", 0)) for p in P) >= net), None) if eff_sum else None
         earliest = str(np.busday_offset(start, need - 1, roll="forward", weekmask=rc.WEEKMASK).astype(object)) if need else None
         out.update(status="infeasible", message=(f"Even using every eligible plant, only about {total_cap:,.0f} of the {net:,.0f} units can be produced by {window_end}. "
                    f"Shortfall: {net - total_cap:,.0f} units. " + (f"Producing the full quantity would take about {need} working days (earliest completion {earliest}) if capacity is unchanged." if earliest else "")),
@@ -191,7 +225,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     # ---- chosen plan ----
     plan = _plan_metrics(P, q, net, start, wd_window)
     for p, v in zip(P, q):
-        days = math.ceil(v / p["eff"]) if v else 0
+        days = _days(p, v) if v else 0
         before = (p["committed"] / p["daily_cap"]) if p["daily_cap"] and p["committed"] is not None else None
         win = max(wd_window, 1)
         after = ((p["committed"] * win + v) / (p["daily_cap"] * win)) if p["daily_cap"] and p["committed"] is not None else None
@@ -220,6 +254,11 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
         cons.append(f"{e['plant']} is not considered: {e['reasons'][0]}")
     out["constraints"] = cons
 
+    if req.get("_skip_alternatives"):
+        out["constraints"] = cons + out["outage_notes"]
+        return _save(db, out, prod, actor, persist)
+    cons += out["outage_notes"]
+    out["constraints"] = cons
     # ---- alternatives (every objective + two baselines), all solved on the same data ----
     alts = []
     for k, label in OBJECTIVES.items():

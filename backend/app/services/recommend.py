@@ -106,7 +106,7 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
     hist = an.slice_dates(full, d_from, d_to)
     ref = sc.reference_costs(full)
     pdf_all = hist[hist.product_id == prod.id]
-    network_ranked = {r["plant_id"]: r for r in sc.rank_plants(an._plant_kpis(hist, ref), an.get_weights(db))}
+    network_ranked = {r["plant_id"]: r for r in sc.rank_plants(an._plant_kpis(hist, ref), an.get_weights(db), an.get_min_coverage(db))}
 
     comps = {c.plant_id: c for c in db.scalars(select(PlantProduct).where(PlantProduct.product_id == prod.id))}
     plants = list(db.scalars(select(Plant).order_by(Plant.name)))
@@ -118,8 +118,8 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
             why = "No compatibility record for this product (never assumed)."
         elif not c.is_compatible:
             why = "Marked not compatible with this product in master data."
-        elif c.approval_status == "Not approved":
-            why = "Production of this product is not approved at this plant."
+        elif c.approval_status not in ("Approved", "Trial"):      # allow-list: an unknown status never passes
+            why = f"Production of this product is not approved at this plant (status: {c.approval_status})."
         elif pl.status != "Operational":
             why = f"Plant status is '{pl.status}'."
         if why:
@@ -139,10 +139,17 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
                              "reasons": [f"No history of {prod.name} at this plant in {d_from} to {d_to}, so cost, quality and speed cannot be estimated."]})
             continue
         k = sc.compute_kpis(g, ref)
-        cap = float(c.daily_capacity_units) if c.daily_capacity_units else (float(g.capacity_available.mean()) if g.capacity_available.notna().any() else None)
+        cap = float(c.daily_capacity_units) if c.daily_capacity_units is not None else (float(g.capacity_available.mean()) if g.capacity_available.notna().any() else None)
         days = k.get("days") or 0
-        commit = (k["planned_total"] / days) if k.get("planned_total") and days else ((k["total_production"] / days) if days else None)
+        plan_days = g[g.planned_qty.notna() & g.produced_qty.notna()].date.nunique()
+        commit = (k["planned_total"] / plan_days) if k.get("planned_total") and plan_days else ((k["total_production"] / days) if days else None)
+        if req.get("_ignore_commitments"):
+            commit = 0.0   # replayed / what-if orders replace the plant's regular load
         avail_daily = max(0.0, cap - commit) if cap is not None and commit is not None else None
+        if avail_daily is not None and pl.registered_capacity_units_per_day is not None:   # plant-wide ceiling shared by all products
+            allp = hist[hist.plant_id == pl.id]
+            load = 0.0 if req.get("_ignore_commitments") else float(allp.planned_qty.fillna(allp.produced_qty).groupby(allp.date).sum().mean())
+            avail_daily = min(avail_daily, max(0.0, pl.registered_capacity_units_per_day - load))
         avail_f = k.get("machine_availability")
         eff_daily = avail_daily * (avail_f if avail_f is not None else 1.0) if avail_daily is not None else None
         wd_to_deadline = _wd(start, deadline) if deadline else None
@@ -178,6 +185,7 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
                "acceptance_rate": acc, "rejection_rate": k.get("rejection_rate"), "machine_availability": avail_f,
                "on_time_delivery": k.get("on_time_delivery"), "lead_time_days": k.get("lead_time_days"),
                "target_achievement": k.get("target_achievement"), "cost_index": k.get("cost_index"),
+               "labor_cost_per_unit": k.get("labor_cost_per_unit"), "energy_cost_per_unit": k.get("energy_cost_per_unit"),
                "history_records": k.get("records"), "history_days": days,
                "overall_plant_score": net["overall_score"] if net else None, "overall_plant_rank": net["rank"] if net else None,
                "notes": notes, "gate_failures": reasons}

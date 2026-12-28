@@ -1,12 +1,15 @@
-from fastapi import APIRouter, Depends
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import AuditLog, Plant, PlantProduct, Product, ProductCategory
+from ..services import automation
 from ..services.analytics import ApiError
-from .common import AdminDep
+from .common import AdminDep, current
 
 router = APIRouter(prefix="/api/master", tags=["master data"])
 
@@ -55,21 +58,26 @@ class ProductIn(BaseModel):
     specifications: str | None = None
     required_process: str | None = None
     quality_requirements: str | None = None
-    min_acceptance_pct: float | None = Field(None, ge=0, le=100)
+    min_acceptance_pct: float | None = Field(None, gt=0, le=100)
+
+
+class ProductPatch(ProductIn):
+    code: str | None = Field(None, min_length=1, max_length=30)
+    name: str | None = Field(None, min_length=1, max_length=160)
 
 
 class CompatIn(BaseModel):
     plant_id: int
     product_id: int
     is_compatible: bool = True
-    approval_status: str = "Approved"
+    approval_status: Literal["Approved", "Trial", "Not approved"] = "Approved"
     daily_capacity_units: int | None = Field(None, ge=0)
     constraints: str | None = None
 
 
 class CompatPatch(BaseModel):
     is_compatible: bool | None = None
-    approval_status: str | None = None
+    approval_status: Literal["Approved", "Trial", "Not approved"] | None = None
     daily_capacity_units: int | None = Field(None, ge=0)
     constraints: str | None = None
 
@@ -79,8 +87,9 @@ def _audit(db, action, detail, actor):
 
 
 @router.get("/plants")
-def plants(db: Session = Depends(get_db)):
-    return [_plant(p) for p in db.scalars(select(Plant).order_by(Plant.name))]
+def plants(request: Request, db: Session = Depends(get_db)):
+    mine = current(request).plants
+    return [_plant(p) for p in db.scalars(select(Plant).order_by(Plant.name)) if mine is None or p.id in mine]
 
 
 @router.post("/plants", status_code=201)
@@ -100,6 +109,8 @@ def patch_plant(pid: int, b: PlantPatch, db: Session = Depends(get_db), actor: s
     for k, v in b.model_dump(exclude_unset=True).items():
         setattr(p, k, v)
     _audit(db, "plant_update", {"id": pid, **b.model_dump(exclude_unset=True)}, actor); db.commit()
+    if {"status", "registered_capacity_units_per_day"} & set(b.model_fields_set):
+        automation.changed(db, "capacity", actor)
     return _plant(p)
 
 
@@ -131,11 +142,11 @@ def create_product(b: ProductIn, db: Session = Depends(get_db), actor: str = Adm
 
 
 @router.patch("/products/{pid}")
-def patch_product(pid: int, b: ProductIn, db: Session = Depends(get_db), actor: str = AdminDep):
+def patch_product(pid: int, b: ProductPatch, db: Session = Depends(get_db), actor: str = AdminDep):
     p = db.get(Product, pid)
     if not p:
         raise ApiError(404, "product_not_found", "Product not found.")
-    for k, v in b.model_dump().items():
+    for k, v in b.model_dump(exclude_unset=True).items():
         setattr(p, k, v)
     _audit(db, "product_update", {"id": pid}, actor); db.commit()
     return _product(p)
@@ -167,5 +178,6 @@ def patch_compat(cid: int, b: CompatPatch, db: Session = Depends(get_db), actor:
     for k, v in b.model_dump(exclude_unset=True).items():
         setattr(c, k, v)
     _audit(db, "compat_update", {"id": cid, **b.model_dump(exclude_unset=True)}, actor); db.commit()
+    automation.changed(db, "capacity", actor)
     return {"id": c.id, "is_compatible": c.is_compatible, "approval_status": c.approval_status,
             "daily_capacity_units": c.daily_capacity_units}

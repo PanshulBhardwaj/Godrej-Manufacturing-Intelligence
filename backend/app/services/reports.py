@@ -9,6 +9,14 @@ import pandas as pd
 
 from . import scoring as sc
 
+XLSX_SAFE = {"options": {"strings_to_formulas": False, "strings_to_urls": False}}
+
+
+def safe_cells(t: pd.DataFrame) -> pd.DataFrame:
+    """Uploaded text such as '=HYPERLINK(...)' must open as text, never as a live spreadsheet formula."""
+    return t.map(lambda v: "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t") else v)
+
+
 SIM_LABEL = "DEMO ENVIRONMENT - SIMULATED MANUFACTURING DATA. Not actual Godrej performance."
 
 
@@ -46,7 +54,7 @@ def ranking_table(plants: list[dict]) -> pd.DataFrame:
     for p in plants:
         k = p["kpis"]
         row = {"Rank": p.get("rank"), "Plant": p["plant"], "Overall score (0-100)": _r(p["overall_score"]), "Score coverage %": _r(p["coverage"] * 100 if p["coverage"] is not None else None),
-               "Status": p["status"], "Score change vs previous period": _r(p.get("score_change"))}
+               "Status": sc.LOW if p["status"] == "low_coverage" else p["status"].replace("_", " ").capitalize(), "Missing data": "; ".join(sorted({m["metric"] for m in p["reliability"]["missing"]})) if p.get("reliability") else None, "Score change vs previous period": _r(p.get("score_change"))}
         for c, v in p["categories"].items():
             row[f"{v['label']} score"] = _r(v["score"])
         row.update({"Total production (units)": _r(k.get("total_production"), 0), "Cost index": _r(k.get("cost_index"), 3),
@@ -70,13 +78,13 @@ def to_csv(title: str, payload: dict, table: pd.DataFrame, weights: dict | None 
     if weights:
         buf.write("# Category weights %: " + ", ".join(f"{sc.CATEGORY_LABELS[c]}={w:g}" for c, w in weights.items()) + "\n")
     buf.write("# KPI definitions and methodology are included in the Excel version of this report.\n")
-    table.to_csv(buf, index=False)
+    safe_cells(table).to_csv(buf, index=False)
     return buf.getvalue().encode("utf-8-sig")
 
 
 def to_xlsx(title: str, payload: dict, sheets: dict[str, pd.DataFrame], weights: dict | None = None) -> bytes:
     buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="xlsxwriter") as w:
+    with pd.ExcelWriter(buf, engine="xlsxwriter", engine_kwargs=XLSX_SAFE) as w:
         info = pd.DataFrame(_info(title, payload), columns=["Item", "Value"])
         info.to_excel(w, sheet_name="Report info", index=False)
         w.sheets["Report info"].set_column(0, 0, 22); w.sheets["Report info"].set_column(1, 1, 110)

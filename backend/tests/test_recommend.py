@@ -49,7 +49,7 @@ def test_capacity_and_deadline_gates(client, datasets):
     r = rec(client, ds, "Cinthol Original", quantity=5_000_000, deadline="2026-10-15")
     assert r["recommended"] is None and r["ranking"] == []
     assert "No eligible plant can satisfy" in r["message"]
-    assert all(e["stage"] == "feasibility" and "Cannot finish" in e["reasons"][0] for e in r["excluded"] if e["stage"] != "eligibility")
+    assert all(e["stage"] == "feasibility" and "Cannot finish" in e["reasons"][0] for e in r["excluded"] if e["stage"] == "feasibility")
     ok = rec(client, ds, "Cinthol Original", quantity=100_000, deadline="2026-12-31")
     assert ok["recommended"] and ok["recommended"]["meets_deadline"] is True
 

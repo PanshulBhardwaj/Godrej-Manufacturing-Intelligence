@@ -13,9 +13,12 @@ from sqlalchemy import select, func
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
 from .models import Dataset
-from .routers import analytics, data, exports, master, optimize as optimize_router, recommend
-from .routers.common import AdminDep
-from .services import seed
+from .routers import access, analytics, ops, rootcause, system, automations, data, enterprise, exports, insights, master, optimize as optimize_router, recommend
+from .routers.common import AdminDep, guard
+from .services import access as access_rules
+from . import warm
+from .services import automation, logs, quick, reasons, seed
+from .services.access import get_policy
 from .services.analytics import ApiError
 
 settings = get_settings()
@@ -25,16 +28,28 @@ log = logging.getLogger("godrej_mi")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logs.setup(settings.log_level, settings.log_format)
     if settings.auto_create_tables:
         Base.metadata.create_all(engine)
-    if not settings.admin_token:
+    with SessionLocal() as db:
+        access_rules.first_admin(db)
+    if not settings.admin_token and not settings.production:
         log.warning("ADMIN_TOKEN is not set: write endpoints are open. Set it before sharing this instance.")
     if settings.auto_seed_demo:
         with SessionLocal() as db:
             if db.scalar(select(func.count(Dataset.id))) == 0:
                 log.info("Empty database: seeding simulated demo data")
                 seed.seed_demo(db)
+            else:
+                seed.ensure_upgrade(db)
+    with SessionLocal() as db:
+        automation.sync(db)
+        reasons.sync(db)
+    if settings.automation_worker:
+        automation.ENGINE.start()
+        quick.start(warm.first)
     yield
+    automation.ENGINE.stop()
 
 
 # Newer FastAPI versions ship optional OpenTelemetry hooks. This app does not use them; switching them off
@@ -43,10 +58,16 @@ _kw = {}
 if "telemetry" in inspect.signature(FastAPI.__init__).parameters:
     _kw["telemetry"] = {"tracing": False, "metrics": False, "logs": False}
 
-app = FastAPI(title="Godrej Manufacturing Intelligence API", version="1.0.0", lifespan=lifespan, **_kw,
+if settings.production:            # no public map of the API on a deployed system
+    _kw.update(docs_url=None, redoc_url=None, openapi_url=None)
+
+app = FastAPI(title="Godrej Manufacturing Intelligence API", version="1.0.0", lifespan=lifespan, dependencies=[Depends(guard)], **_kw,
               description="DEMO ENVIRONMENT - SIMULATED MANUFACTURING DATA. Phase 1: plant performance intelligence.")
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
                    allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition"])
+
+
+app.middleware("http")(logs.secure)
 
 
 @app.exception_handler(ApiError)
@@ -66,7 +87,7 @@ async def unhandled(_: Request, e: Exception):
     return JSONResponse(status_code=500, content={"error": {"code": "internal_error", "message": "Something went wrong on the server. See the server log.", "details": None}})
 
 
-for r in (analytics.router, master.router, data.router, exports.router, recommend.router, optimize_router.router):
+for r in (analytics.router, master.router, data.router, exports.router, recommend.router, optimize_router.router, insights.router, enterprise.router, automations.router, access.router, ops.router, rootcause.router, system.router):
     app.include_router(r)
 
 
@@ -75,9 +96,23 @@ def health():
     return {"status": "ok", "banner": "DEMO ENVIRONMENT - SIMULATED MANUFACTURING DATA"}
 
 
+@app.get("/api/health/ready", tags=["system"])
+def ready():
+    """For the hosting platform: is the database reachable and the scheduler alive?"""
+    try:
+        with SessionLocal() as db:
+            db.execute(select(1))
+        ok = True
+    except Exception:  # noqa: BLE001
+        log.exception("Database not reachable")
+        ok = False
+    worker = automation.ENGINE.alive() if settings.automation_worker else None
+    return JSONResponse(status_code=200 if ok and worker is not False else 503, content={"database": ok, "scheduler": worker})
+
+
 @app.get("/api/auth/status", tags=["system"])
-def auth_status():
-    return {"write_protected": bool(settings.admin_token)}
+def auth_status(db=Depends(get_db)):
+    return {"write_protected": bool(settings.admin_token), "access_control": get_policy(db)["enabled"], "production": settings.production}
 
 
 @app.post("/api/admin/reset-demo", tags=["system"])

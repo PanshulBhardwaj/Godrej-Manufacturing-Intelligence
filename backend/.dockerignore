@@ -1,5 +1,0 @@
-__pycache__
-*.db
-uploads
-.env
-.pytest_cache

@@ -32,6 +32,40 @@ class OptimizeIn(BaseModel):
     history_to: date | None = None
 
 
+class OutageItem(BaseModel):
+    plant_id: int
+    start_date: date
+    end_date: date
+    remaining_output_pct: float = Field(0, ge=0, le=100)
+
+
+class OutageScenarioIn(OptimizeIn):
+    outages: list[OutageItem] = Field(min_length=1, max_length=5)
+
+
+@router.post("/scenarios/outage")
+def outage(b: OutageScenarioIn, db: Session = Depends(get_db), actor: str = AdminDep):
+    from ..services import scenarios as sc
+    data = b.model_dump()
+    return sc.outage_scenario(db, data, actor)
+
+
+@router.get("/scenarios")
+def list_scenarios(db: Session = Depends(get_db)):
+    rows = db.scalars(select(OptimizationResult).order_by(OptimizationResult.created_at.desc(), OptimizationResult.id.desc()).limit(100)).all()
+    return [{"id": r.id, "created_at": r.created_at.isoformat(), "product": r.result["product"]["name"], "quantity": r.request.get("quantity"),
+             "outages": [f"{o['plant']} {o['start_date']}→{o['end_date']}" for o in r.result.get("outages", [])], "verdict": r.result.get("verdict"),
+             "tone": r.result.get("tone"), "data_type": r.result["dataset"]["data_type"]} for r in rows if (r.result or {}).get("kind") == "outage_scenario"]
+
+
+@router.get("/scenarios/{sid}")
+def get_scenario(sid: int, db: Session = Depends(get_db)):
+    r = db.get(OptimizationResult, sid)
+    if not r or (r.result or {}).get("kind") != "outage_scenario":
+        raise ApiError(404, "scenario_not_found", "Scenario not found.")
+    return {**r.result, "id": r.id, "created_at": r.created_at.isoformat()}
+
+
 @router.get("/optimizations/config")
 def opt_config():
     return op.config()
@@ -48,6 +82,8 @@ def list_optimizations(db: Session = Depends(get_db)):
     out = []
     for r in rows:
         res, rq = r.result or {}, r.request or {}
+        if res.get("kind"):
+            continue
         plan = res.get("plan") or {}
         out.append({"id": r.id, "created_at": r.created_at.isoformat(), "product": (res.get("product") or {}).get("name"), "quantity": rq.get("quantity"),
                     "objective": rq.get("objective_label"), "status": res.get("status"), "data_type": (res.get("dataset") or {}).get("data_type"),
@@ -66,7 +102,7 @@ def get_optimization(oid: int, db: Session = Depends(get_db)):
 @router.get("/export/optimization/{oid}")
 def export_optimization(oid: int, format: str = Query("xlsx", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
     r = db.get(OptimizationResult, oid)
-    if not r:
+    if not r or (r.result or {}).get("kind"):
         raise ApiError(404, "optimization_not_found", "Optimization result not found.")
     res, rq = r.result, r.result["request"]
     alloc = pd.DataFrame([{"Plant": a["plant"], "Units allocated": a["quantity"], "Share %": round(a["share"] * 100, 1), "Est. unit cost (INR)": round(a["unit_cost"], 2),

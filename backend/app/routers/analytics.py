@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,7 +9,9 @@ from ..database import get_db
 from ..models import Dataset
 from ..services import analytics as an
 from ..services import scoring as sc
-from .common import AdminDep, get_filters
+from ..services import access, plain, whyscore
+from .common import AdminDep, current, get_filters
+from ..services.quick import remembered
 
 router = APIRouter(prefix="/api", tags=["analytics"])
 
@@ -24,26 +28,81 @@ def dataset(dataset_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/overview")
+@remembered
 def overview(f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
     return an.overview(db, f)
 
 
+@router.get("/score-why")
+@remembered
+def score_why(plant_id: int, category: str = Query(pattern="^(delivery|operational|quality|production|cost|capacity)$"), f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    """What is behind one category score of one plant, with the filters of Plant Rankings."""
+    if f.scope is not None and plant_id not in f.scope:
+        raise an.ApiError(403, "not_allowed", "You may not see this plant.")
+    return whyscore.explain(db, f, plant_id, [category])
+
+
+Lang = Literal["en", "hi"]
+
+
+@router.get("/simple")
+@remembered
+def simple_home(lang: Lang = "en", f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    return plain.home(db, f, lang)
+
+
+@router.get("/simple/why/{plant_id}")
+@remembered
+def simple_why(request: Request, plant_id: int, area: Literal["delivery", "quality", "machines", "cost", "output"], lang: Lang = "en", f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    if f.scope is not None and plant_id not in f.scope:
+        raise an.ApiError(403, "not_allowed", "You may not see this plant.")
+    return plain.why(db, f, current(request).data, plant_id, area, lang)
+
+
+@router.get("/simple/page/{key}")
+@remembered
+def simple_page(request: Request, key: Literal["rankings", "products", "root-cause", "demand", "manpower", "profit"], lang: Lang = "en", f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    return plain.page(db, f, key, current(request).data, lang, _may(request))
+
+
+def _may(request: Request):
+    def ok(path: str) -> bool:
+        try:
+            access.check_request(current(request), "GET", f"/api/{path}")
+            return True
+        except an.ApiError:
+            return False
+    return ok
+
+
+@router.get("/simple/tile/{key}")
+@remembered
+def simple_tile(request: Request, key: Literal["late", "rejects", "stops", "stock", "money", "people", "power"], lang: Lang = "en", f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
+    """One figure of one service for the first page. Whoever may not open the service gets no figure either."""
+    access.check_request(current(request), "GET", f"/api/{plain.TILES[key]}")
+    return plain.tile(db, f, key, lang, _may(request))
+
+
 @router.get("/rankings")
+@remembered
 def rankings(f: an.Filters = Depends(get_filters), compare_previous: bool = True, db: Session = Depends(get_db)):
     return an.rankings(db, f, compare_previous)
 
 
 @router.get("/trends")
+@remembered
 def trends(granularity: str = "month", f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
     return an.trends(db, f, granularity)
 
 
 @router.get("/plants/{plant_id}/analytics")
+@remembered
 def plant_analytics(plant_id: int, f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
     return an.plant_detail(db, plant_id, f)
 
 
 @router.get("/compare")
+@remembered
 def compare(plant_ids: str = Query(..., description="comma separated, at least two"), f: an.Filters = Depends(get_filters),
             db: Session = Depends(get_db)):
     try:
@@ -54,6 +113,7 @@ def compare(plant_ids: str = Query(..., description="comma separated, at least t
 
 
 @router.get("/products/analysis")
+@remembered
 def products(f: an.Filters = Depends(get_filters), db: Session = Depends(get_db)):
     return an.product_analysis(db, f)
 
@@ -72,6 +132,22 @@ def put_weights(body: WeightsIn, db: Session = Depends(get_db), _=AdminDep):
     return {"weights": an.set_weights(db, body.weights)}
 
 
+class RulesIn(BaseModel):
+    min_coverage: float | None = Field(None, ge=0.5, le=1)
+    aging_after: int | None = Field(None, ge=0, le=364)
+    stale_after: int | None = Field(None, ge=1, le=365)
+
+
+@router.get("/settings/rules")
+def get_rules(db: Session = Depends(get_db)):
+    return {"rules": an.get_rules(db), "defaults": {"min_coverage": sc.MIN_COVERAGE, **an.fr.DEFAULT}}
+
+
+@router.put("/settings/rules")
+def put_rules(body: RulesIn, db: Session = Depends(get_db), _=AdminDep):
+    return {"rules": an.set_rules(db, body.min_coverage, body.aging_after, body.stale_after)}
+
+
 @router.get("/settings/methodology")
 def methodology(db: Session = Depends(get_db)):
     cats = {}
@@ -83,4 +159,5 @@ def methodology(db: Session = Depends(get_db)):
             "rules": ["Scores use absolute bands, not min-max across plants.",
                       "Missing metrics are excluded and the remaining weights are re-normalised; coverage shows the share of weight with data.",
                       "Capacity utilization scores best at 70-90% and falls above it (over-load is an operational risk).",
-                      "A plant needs at least 40% score coverage to be ranked."]}
+                      f"A plant needs data for at least {an.get_min_coverage(db) * 100:.0f}% of the scoring weight. Below that it gets no score and no rank, because a score from a few measures could make it look better or worse than it is.",
+                      f"Data older than {an.fr.limits(db)['stale_after']} days counts as stale on every page."], "version": sc.VERSION}

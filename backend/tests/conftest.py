@@ -3,9 +3,11 @@ import tempfile
 from pathlib import Path
 
 _tmp = tempfile.mkdtemp(prefix="gmi_test_")
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{_tmp}/test.db"
 os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
 os.environ["ADMIN_TOKEN"] = ""
+os.environ["LLM_PROVIDER"] = ""        # tests never call a real AI provider
+os.environ["AUTOMATION_WORKER"] = "false"   # tests drive the engine themselves
 os.environ["STATIC_DIR"] = f"{_tmp}/none"
 
 import pytest

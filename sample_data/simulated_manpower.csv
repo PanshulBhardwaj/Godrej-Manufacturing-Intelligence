@@ -1,0 +1,61 @@
+Month,Plant,State,Department,Employee category,People,Hours worked,Overtime hours,Base wages,Allowances,Overtime cost,Bonus and incentives,Employer contributions,Benefits,Contract labour invoices,Training
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Administration,Contract,5,1057,,,,,,,,126883,
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Administration,Permanent,40,8129,129,1116775,301044,45616,126244,242777,126244,,29133
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Logistics,Contract,25,5145,,,,,,,,520198,
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Logistics,Permanent,16,3249,49,357617,96401,13855,40426,77743,40426,,9329
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Maintenance,Contract,46,9510,,,,,,,,927701,
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Maintenance,Permanent,70,15568,1568,1503413,405268,427528,169951,326829,169951,,39219
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Procurement,Permanent,14,2844,44,392908,105914,15562,44416,85415,44416,,10250
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Production,Contract,469,96591,,,,,,,,9142243,
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Production,Permanent,385,85277,8277,8099532,2183352,2210735,915599,1760768,915599,,211292
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Quality assurance,Permanent,45,9135,135,1050939,283296,40128,118802,228465,118802,,27416
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Warehousing,Contract,68,14127,,,,,,,,1436130,
+2026-10,Baddi (Katha) Plant,Himachal Pradesh,Warehousing,Permanent,24,4872,72,538678,145209,20589,60894,117104,60894,,14052
+2026-10,Chengalpattu Plant,Tamil Nadu,Administration,Contract,4,825,,,,,,,,106603,
+2026-10,Chengalpattu Plant,Tamil Nadu,Administration,Permanent,31,6261,61,946649,255184,23762,107013,205793,107013,,24695
+2026-10,Chengalpattu Plant,Tamil Nadu,Logistics,Contract,20,4158,,,,,,,,440520,
+2026-10,Chengalpattu Plant,Tamil Nadu,Logistics,Permanent,12,2422,22,305493,82350,7120,34534,66412,34534,,7969
+2026-10,Chengalpattu Plant,Tamil Nadu,Maintenance,Contract,36,7544,,,,,,,,775494,
+2026-10,Chengalpattu Plant,Tamil Nadu,Maintenance,Permanent,55,11328,328,1281843,345540,97190,144904,278662,144904,,33439
+2026-10,Chengalpattu Plant,Tamil Nadu,Procurement,Permanent,11,2221,21,330267,89029,8004,37335,71797,37335,,8616
+2026-10,Chengalpattu Plant,Tamil Nadu,Production,Contract,383,79058,,,,,,,,7705288,
+2026-10,Chengalpattu Plant,Tamil Nadu,Production,Permanent,313,64282,1682,6955910,1875071,474551,786320,1512154,786320,,181459
+2026-10,Chengalpattu Plant,Tamil Nadu,Quality assurance,Permanent,37,7471,71,854628,230378,20904,96610,185789,96610,,22295
+2026-10,Chengalpattu Plant,Tamil Nadu,Warehousing,Contract,56,11815,,,,,,,,1194846,
+2026-10,Chengalpattu Plant,Tamil Nadu,Warehousing,Permanent,18,3633,33,451926,121824,10605,51087,98245,51087,,11789
+2026-10,Guwahati Plant,Assam,Administration,Contract,2,418,,,,,,,,46458,
+2026-10,Guwahati Plant,Assam,Administration,Permanent,15,3031,31,412249,111128,10882,46602,89619,46602,,10754
+2026-10,Guwahati Plant,Assam,Logistics,Contract,10,2085,,,,,,,,196846,
+2026-10,Guwahati Plant,Assam,Logistics,Permanent,6,1214,14,136033,36670,4010,15378,29572,15378,,3549
+2026-10,Guwahati Plant,Assam,Maintenance,Contract,18,3832,,,,,,,,351001,
+2026-10,Guwahati Plant,Assam,Maintenance,Permanent,27,5583,183,576999,155539,49526,65226,125435,65226,,15052
+2026-10,Guwahati Plant,Assam,Procurement,Permanent,5,1012,12,146940,39610,4524,16611,31944,16611,,3833
+2026-10,Guwahati Plant,Assam,Production,Contract,192,40278,,,,,,,,3380584,
+2026-10,Guwahati Plant,Assam,Production,Permanent,156,32239,1039,3024536,815310,255627,341904,657508,341904,,78901
+2026-10,Guwahati Plant,Assam,Quality assurance,Permanent,18,3638,38,394608,106373,10708,44608,85784,44608,,10294
+2026-10,Guwahati Plant,Assam,Warehousing,Contract,28,5802,,,,,,,,521661,
+2026-10,Guwahati Plant,Assam,Warehousing,Permanent,9,1821,21,196552,52984,5945,22219,42729,22219,,5127
+2026-10,Malanpur Plant,Madhya Pradesh,Administration,Contract,5,1027,,,,,,,,123148,
+2026-10,Malanpur Plant,Madhya Pradesh,Administration,Permanent,38,7674,74,1093882,294873,26910,123656,237800,123656,,28536
+2026-10,Malanpur Plant,Madhya Pradesh,Logistics,Contract,26,5426,,,,,,,,496972,
+2026-10,Malanpur Plant,Madhya Pradesh,Logistics,Permanent,16,3230,30,344540,92876,8211,38948,74900,38948,,8988
+2026-10,Malanpur Plant,Madhya Pradesh,Maintenance,Contract,47,9788,,,,,,,,907647,
+2026-10,Malanpur Plant,Madhya Pradesh,Maintenance,Permanent,70,14450,450,1495471,403127,122120,169053,325102,169053,,39012
+2026-10,Malanpur Plant,Madhya Pradesh,Procurement,Permanent,13,2628,28,391149,105440,10863,44217,85032,44217,,10204
+2026-10,Malanpur Plant,Madhya Pradesh,Production,Contract,476,98800,,,,,,,,9131972,
+2026-10,Malanpur Plant,Madhya Pradesh,Production,Permanent,389,80379,2579,8171725,2202813,687838,923760,1776462,923760,,213175
+2026-10,Malanpur Plant,Madhya Pradesh,Quality assurance,Permanent,44,8903,103,1035568,279153,30699,117064,225124,117064,,27015
+2026-10,Malanpur Plant,Madhya Pradesh,Warehousing,Contract,68,14290,,,,,,,,1345395,
+2026-10,Malanpur Plant,Madhya Pradesh,Warehousing,Permanent,23,4649,49,507869,136904,13679,57411,110406,57411,,13249
+2026-10,Pondicherry Plant,Puducherry,Administration,Contract,2,419,,,,,,,,45947,
+2026-10,Pondicherry Plant,Puducherry,Administration,Permanent,14,2825,25,408683,110167,9084,46199,88844,46199,,10661
+2026-10,Pondicherry Plant,Puducherry,Logistics,Contract,9,1849,,,,,,,,196362,
+2026-10,Pondicherry Plant,Puducherry,Logistics,Permanent,6,1210,10,136304,36743,2949,15408,29631,15408,,3556
+2026-10,Pondicherry Plant,Puducherry,Maintenance,Contract,17,3538,,,,,,,,336667,
+2026-10,Pondicherry Plant,Puducherry,Maintenance,Permanent,25,5127,127,560031,150965,36034,63308,121746,63308,,14609
+2026-10,Pondicherry Plant,Puducherry,Procurement,Permanent,5,1008,8,145948,39342,3115,16498,31728,16498,,3807
+2026-10,Pondicherry Plant,Puducherry,Production,Contract,165,34472,,,,,,,,3418386,
+2026-10,Pondicherry Plant,Puducherry,Production,Permanent,136,27894,694,3091857,833457,200225,349514,672143,349514,,80657
+2026-10,Pondicherry Plant,Puducherry,Quality assurance,Permanent,17,3425,25,388868,104825,7256,43959,84537,43959,,10144
+2026-10,Pondicherry Plant,Puducherry,Warehousing,Contract,25,5185,,,,,,,,520603,
+2026-10,Pondicherry Plant,Puducherry,Warehousing,Permanent,9,1815,15,197165,53149,4172,22288,42862,22288,,5143

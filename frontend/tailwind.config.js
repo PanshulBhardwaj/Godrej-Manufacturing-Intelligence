@@ -5,13 +5,13 @@ export default {
     extend: {
       fontFamily: {
         sans: ['"DM Sans"', 'system-ui', 'Segoe UI', 'sans-serif'],
-        display: ['"Instrument Serif"', 'Georgia', '"Times New Roman"', 'serif'],
+        display: ['Outfit', '"DM Sans"', 'system-ui', 'sans-serif'],
       },
       colors: {
-        bg: '#000000', card: '#0f0f11', card2: '#18181b', line: '#27272a',
-        ink: '#fafafa', soft: '#d4d4d8', muted: '#a1a1aa', dim: '#8b8b94',
-        accent: '#c6e86b', 'accent-ink': '#12200e',
-        good: '#7ddc9b', warn: '#f2b94b', bad: '#ff8f87',
+        bg: '#050506', card: 'rgb(255 255 255 / .055)', card2: 'rgb(255 255 255 / .09)', line: 'rgb(255 255 255 / .14)',
+        ink: '#f7f7f9', soft: '#dcdce4', muted: '#bfbfcb', dim: '#b6b6c3',
+        accent: '#c5b7ff', 'accent-ink': '#0b0b0d', orange: '#ff6a1a', purple: '#8b6cff', green: '#1fa463',
+        good: '#4fd990', warn: '#f5b342', bad: '#ff938a',
       },
       borderRadius: { '2xl': '1.25rem', '3xl': '1.75rem' },
     },

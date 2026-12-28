@@ -1,0 +1,11 @@
+Downtime event ID,Plant,Machine ID,Start,End,Duration (minutes),Planned,Primary reason,Severity
+DX-0001,Guwahati Plant,GHT-PK-02,2026-09-14 08:30,2026-09-14 10:15,105,Unplanned,Mechanical failure,High
+DX-0002,Guwahati Plant,GHT-PK-02,2026-09-15 14:00,2026-09-15 13:20,,Unplanned,Electrical failure,Medium
+DX-0003,Guwahati Plant,GHT-FL-01,2026-09-16 09:00,2026-09-16 09:45,45,Unplanned,,Low
+DX-0004,Guwahti Plant,GHT-FL-01,2026-09-17 09:00,2026-09-17 09:45,45,Unplanned,Power interruption,Low
+DX-0005,Baddi (Katha) Plant,BDI-PK-01,not known,2026-09-17 11:00,,Unplanned,Material shortage,Low
+DX-0006,Baddi (Katha) Plant,BDI-PK-01,2026-09-18 10:00,2026-09-18 11:00,180,Unplanned,Mechancal failure,Low
+DX-0007,Baddi (Katha) Plant,BDI-PK-02,2026-09-19 10:00,,-30,Unplanned,Changeover/setup,Low
+DX-0001,Guwahati Plant,GHT-PK-02,2026-09-14 08:30,2026-09-14 10:15,105,Unplanned,Mechanical failure,High
+DX-0008,Baddi (Katha) Plant,BDI-PK-02,2026-09-20 10:00,2026-09-20 10:40,40,Unplanned,Electrical failure,Low
+DX-0008,Baddi (Katha) Plant,BDI-PK-02,2026-09-20 10:00,2026-09-20 12:40,160,Unplanned,Power interruption,Low

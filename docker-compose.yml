@@ -1,6 +1,8 @@
+# Production on one server. Copy .env.example to .env, fill it in, then: docker compose up -d --build
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: godrej
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -10,21 +12,63 @@ services:
       test: ["CMD-SHELL", "pg_isready -U godrej -d godrej_mi"]
       interval: 5s
       retries: 10
-  backend:
-    build: ./backend
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    stop_grace_period: 40s
+    environment:
+      DATABASE_URL: postgresql+psycopg2://godrej:${POSTGRES_PASSWORD}@db:5432/godrej_mi
+      FIRST_ADMIN_NAME: ${FIRST_ADMIN_NAME:?set FIRST_ADMIN_NAME in .env}
+      FIRST_ADMIN_PASSWORD: ${FIRST_ADMIN_PASSWORD:?set FIRST_ADMIN_PASSWORD in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      AUTOMATION_TIMEZONE: ${AUTOMATION_TIMEZONE:-Asia/Kolkata}
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-true}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_ALLOW_REAL_DATA: ${LLM_ALLOW_REAL_DATA:-false}
+      INTEGRATION_HOSTS: ${INTEGRATION_HOSTS:-}
+      INTEGRATION_ERP_TOKEN: ${INTEGRATION_ERP_TOKEN:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    volumes: [appdata:/data]
+    ports: ["127.0.0.1:8080:8000"]        # only this computer; the outside comes in through https below
+
+  # HTTPS with a free certificate, for a server with a domain name: docker compose --profile https up -d --build
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [app]
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:8000
+    ports: ["80:80", "443:443"]
+    volumes: [caddy:/data]
+
+  # A copy of the database every day, the last 7 kept.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgresql+psycopg2://godrej:${POSTGRES_PASSWORD}@db:5432/godrej_mi
-      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
-      AUTO_CREATE_TABLES: "false"   # schema comes from Alembic migrations
-      AUTO_SEED_DEMO: "true"
-      STATIC_DIR: /nonexistent       # nginx serves the frontend
-    volumes: [uploads:/app/uploads]
-  frontend:
-    build: ./frontend
-    depends_on: [backend]
-    ports: ["8080:80"]
+      PGHOST: db
+      PGUSER: godrej
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: godrej_mi
+    volumes: ["./backups:/backups"]
+    command:
+      - sh
+      - -c
+      - 'while true; do f=/backups/godrej_mi-$$(date +%F).dump; pg_dump -Fc -f $$f.part && mv $$f.part $$f; ls -1t /backups/*.dump | tail -n +8 | xargs -r rm; sleep 86400; done'
+
 volumes:
   pgdata:
-  uploads:
+  appdata:
+  caddy:

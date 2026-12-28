@@ -5,7 +5,7 @@ import { fmt, pct, useFetch } from '../lib'
 export default function ProductAnalysis() {
   const { query, datasetId } = useApp()
   const { data: d, loading, error } = useFetch<any>(datasetId ? `/api/products/analysis?${query()}` : null)
-  if (error) return <ErrorBox message={error} />
+  if (error) return <><h1 className="font-display text-[2rem] leading-tight text-ink mb-4">Product Analysis</h1><FilterBar showPlants /><ErrorBox message={error} /></>
   if (!d) return <Spinner />
   const groups: Record<string, any[]> = {}
   ;(d.rows || []).forEach((r: any) => (groups[r.product] ||= []).push(r))

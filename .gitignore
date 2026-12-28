@@ -7,3 +7,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.log
+backup-before-*.zip
+upgrade-*.zip
+backups/

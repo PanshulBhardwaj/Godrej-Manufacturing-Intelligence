@@ -46,6 +46,59 @@ Production Optimization → product, order quantity, finished stock on hand, sta
 * **Infeasible orders** return the shortfall and the earliest completion date; the UI offers one click to re-run with that date.
 * Every run is stored in `optimization_results` (History tab) and exports to Excel/CSV. Not modelled: transport/lead-time between plants, changeover costs, raw-material stock, multi-product orders, an order book.
 
+### What-if: plant outage (Production Optimization → second tab)
+Takes the same order inputs plus a plant, outage dates and the output level during the outage (0 % = full stop). It solves the plan twice (normal vs outage) and reports a plain-language verdict,
+cost / completion / quality changes, where the units move, mitigation options (e.g. the earliest feasible deadline, or the shortfall) and a **criticality table** that takes each plant offline in turn.
+Modelling: an outage removes working days from that plant's capacity inside the planning window, and delays its completion by the lost days if it starts before the plant would have finished.
+It is a capacity-level stress test, not a detailed shift schedule. API: `POST /api/scenarios/outage`, `GET /api/scenarios`.
+
+## Evidence and trust features
+* **Backtest & Impact** (`/backtest`, `POST /api/backtests`): replays past production month by month. For each product and window the optimiser sees only the 90 days *before* the window (no look-ahead),
+  allocates the units that were actually made, and both that split and the real split are valued at each plant's real unit cost and rejection rate in the window. Reports cost difference, how often the
+  method was cheaper, quality, and how closely it matched reality. Windows that cannot be valued (missing cost, no output at a recommended plant) are listed, not hidden.
+  **On simulated data the "real" split comes from the generator, so the result shows the mechanism, not Godrej savings.**
+* **Robustness check** (`/robustness`, `GET /api/robustness/rankings`, `POST /api/robustness/selection`): 1,000 seeded trials in which every weight moves by up to ±10–50 %, giving the share of trials
+  in which each plant lands in each position, plus the one-weight-at-a-time "flip points" at which the leader changes.
+* **Data quality report** (Data Management → Data quality, and inside the upload validation step; `GET /api/datasets/{id}/quality`): completeness by field, working-day gaps per plant, outliers
+  (robust z-scores per plant-product), rule breaks, a 0–100 score and a plain list of which analyses the data still supports (reliable / limited / not possible).
+* **What-if: plant outage** (see above).
+
+## Operations release (27 December 2026)
+Command Centre on the first page; Demand & Stock; Sustainability; Company Profit; Investments; imports of sales, stock, purchases and readings with versions and undo; measured results for every recommendation; passwords and dataset limits; read-only connections; e-mail reports; daily backups. What is finished, what is not and the test report: `docs/STATUS.md`.
+
+## Manpower release (27 December 2026)
+Manpower cost by state, plant and department (`docs/MANPOWER.md`), a page for every automation run, and a guide for newcomers (the ? button). Existing data is kept; one table is added at the first start.
+
+## Simple view (28 December 2026)
+The app now opens in a simple view with few words, big buttons, Hindi, larger text and reading aloud, in a glass look. All detailed pages are kept. See `docs/SIMPLE_VIEW.md`.
+
+## Untidy data release (28 December 2026)
+Imports read files the way plants really send them, ask before changing what a figure means, and the health score counts what was left out. See `docs/MESSY_DATA.md`.
+
+## Root cause release (28 December 2026)
+Why machines stop, orders are late and units are rejected: imports with templates, evidence levels, money estimates, investigations with approval and a before/after comparison, five automations. Existing data and scores do not change; nine tables are added at the first start. See `docs/ROOT_CAUSE.md`.
+
+## Reliability release (27 December 2026)
+Every page with scores says how old the data is, plants with too little data are not scored, and each run keeps its scoring rules. See `docs/SCORING.md`.
+
+## Quick start on Windows
+```powershell
+.\start.ps1            # checks everything, starts both programs, opens http://localhost:5173
+.\start.ps1 -Check     # only checks the setup
+```
+If Windows blocks it: `powershell -ExecutionPolicy Bypass -File .\start.ps1`
+
+## Decision-intelligence release (December 2026)
+* **Order Allocation:** total landed cost = manufacturing + cost of rejects + freight + loading + set-up, per good unit. A mixed-integer programme picks one plant or a split, within free capacity before the delivery date less transit time.
+  Capacity is checked against approved orders in due-date order, so accepting an order never makes an earlier commitment late. Approval re-solves first, so the same capacity cannot be sold twice.
+* **Profit Analytics:** contribution = net price x good units - manufacturing cost, before freight and overheads. Opportunities are modelled estimates and overlap.
+* **Decisions:** recommendation, approval, owner, actual saving.
+* **Ask:** plain questions answered by background agents over the same engines. No language model and no data leaves the computer.
+* **Logistics & Prices:** freight is estimated from distance until you enter a contracted rate.
+* **Master Data:** add, activate, deactivate and archive plants without changing code.
+
+See `docs/AUDIT.md` for what was checked and fixed, and `docs/PROGRESS.md` for what is done and what is not.
+
 ## Prerequisites
 Python 3.11+ (tested 3.12), Node 20+ (tested 22). PostgreSQL is optional: SQLite is the zero-setup default.
 
@@ -109,16 +162,12 @@ Click a plant to see exactly how its score was built. Change weights in Settings
 
 ## Tests
 ```powershell
-cd backend ; python -m pytest -q          # 55 tests: KPIs, scoring, ingestion/validation, API, uploads, exports, plant selection, optimisation
+cd backend ; python -m pytest -q          # 114 tests: KPIs, scoring, ingestion/validation, API, uploads, exports, plant selection, optimisation, outage scenarios, backtest, robustness, data quality
 cd ..\frontend ; npm run build            # type-checks and builds the UI
 ```
 
-## Docker
-```powershell
-copy .env.example .env     # set POSTGRES_PASSWORD (and ADMIN_TOKEN)
-docker compose up --build  # UI on http://localhost:8080 ; Postgres + Alembic migrations + demo seed
-```
-(The Docker/PostgreSQL path has been written but **not run** in the environment where this was built.)
+## Put it online
+See `docs/DEPLOY.md`. One container (`Dockerfile`), `docker-compose.yml` for your own server, `render.yaml` for Render.
 
 ## Troubleshooting
 * *“Cannot reach the server”* – backend not running, or Vite proxy target differs: `set VITE_API_TARGET=http://127.0.0.1:8000`.
@@ -133,3 +182,56 @@ docker compose up --build  # UI on http://localhost:8080 ; Postgres + Alembic mi
 backend/app/{models.py, services/{scoring,analytics,ingestion,seed,reports}.py, routers/*}  backend/alembic  backend/tests  backend/scripts
 frontend/src/{pages,components,ctx.tsx,lib.ts}   sample_data/   docker-compose.yml
 ```
+
+## AI reasoning (optional)
+
+The Ask page works without any AI. If you set up a provider, five AI agents are added around the same calculation engines.
+
+| Layer | What it does | Language model? |
+|---|---|---|
+| Orchestration (`services/orchestrator.py`) | Picks the route, checks the plan, runs steps in parallel or in order, limits rounds, calls and time, falls back | No |
+| Calculation agents (`services/toolbox.py` and the engines) | Ten approved, read-only analyses | No |
+| Checks | Recalculate the figures, then test every AI sentence | No |
+| Reasoning agents | Question Understanding, Analytical Planning, Profit Opportunity Investigation, Strategic Intelligence, Recommendation Explanation | Yes |
+
+**Set it up** in `backend/.env` (never commit this file, never paste a key into a chat), then restart the backend:
+
+```
+LLM_PROVIDER=anthropic        # or openai, gemini, ollama
+LLM_API_KEY=your-key          # not needed for ollama
+LLM_MODEL=claude-sonnet-5-6   # the exact model name from your provider
+```
+
+`LLM_BASE_URL` points `openai` at any other compatible server. An AI provider may charge per call; one open question uses about 6 to 14 calls (`LLM_MAX_CALLS`).
+
+**Try it:** ask "How can we increase the overall profitability of our manufacturing network over the next 12 months?" on the Ask page, or from the `backend` folder run `.venv\Scripts\python scripts\demo_ceo.py` (add `--rules` to compare without AI).
+
+**Rules it follows**
+- The AI cannot write figures. It cites facts such as `[[F12]]` and code inserts the engine's value. Sentences with a typed figure, an unknown fact, or a fact about a different plant or product are removed.
+- It can only request the approved analyses. Names and settings are checked first, and nothing it does changes a record.
+- If the AI is missing, fails or is switched off, the fixed rules answer and say so. A step is only labelled AI if the provider's reply named a model.
+- Figures from real datasets are not sent to an outside provider unless `LLM_ALLOW_REAL_DATA=true`. Ollama runs on your own computer.
+- **Limit:** the check proves that a figure is real and about the right plant. It cannot prove that the sentence around it is a good judgement, so read the advice critically.
+
+## Automations
+
+Open **Automate** in the menu. Twenty automations run inside the backend, so nothing extra needs installing. The main ones:
+
+| Automation | Starts | Result |
+|---|---|---|
+| Plant Performance Monitoring | Every day at 06:00, when data is imported, or by hand | Which plants improved or got worse, with evidence |
+| Profit Leakage Detection | Every day at 06:15, when data is imported, or by hand | Rising costs, possible savings, and up to three proposals for a decision |
+| Repeated Machine Downtime, Unexplained Downtime, Late Order Causes, Quality Defect Detection, Connected Problems | Weekly, when their data is imported, or by hand | Reports and investigations (`docs/ROOT_CAUSE.md`) |
+| Intelligent Order Processing | When an order arrives (form, file or API) | A checked plan waiting for approval |
+
+- **The backend must be running** for schedules to work. If it was off at the planned time, the missed run happens once when it starts.
+- Scheduled reports use the newest dataset. Reports started by an import use the imported dataset.
+- **AI is optional.** Without a provider the reports are complete, and the AI part is shown as unavailable.
+- **Nothing approves itself.** Orders, savings and serious plant problems wait under **Approvals**, where you can approve, reject, decide later or ask for more analysis. Reports that only inform you never appear there. A saving counts as achieved only when the actual result is recorded in Decisions.
+- **To see it find something:** upload `sample_data/simulated_oct_2026_problems.csv` under Data, check that the data type says simulated, and import. It has three problems planted on purpose.
+- Another system can send orders to `POST /api/order-inbox` with `product`, `destination`, `quantity`, `due_date`, `reference` and `source: "api"`. A repeated reference is recognised and ignored. If `ADMIN_TOKEN` is set, send it in the `X-Admin-Token` header.
+- Settings: `AUTOMATION_WORKER` (true/false) and `AUTOMATION_TIMEZONE` in `backend/.env`.
+
+## Asking questions, roles and rules
+
+See [docs/ASK.md](docs/ASK.md) for how questions are understood, what each role may see, and the known limits.

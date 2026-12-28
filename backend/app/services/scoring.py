@@ -7,12 +7,17 @@ Rules (see README 'Methodology'):
   another plant is added, and so two plants can both score highly.
 * Category score = weighted mean of its AVAILABLE metric scores.
 * Overall score = weighted mean of AVAILABLE category scores (weights re-normalised);
-  `coverage` reports the share of configured weight that had data.
+  `coverage` reports the share of configured weight that had data, record by record.
+* Below the minimum coverage a plant gets no overall score and no rank: leaving metrics out can make a plant
+  look better than it is. The mean of what is there is kept as `partial_score`, for explanation only.
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+
+VERSION = "1.1"             # 1.0: bands and weights. 1.1: same formula; coverage per record, and no score below the minimum coverage
+MIN_COVERAGE = 0.70         # a plant may lack the largest single category (25%) and a minor measure, but not two main categories
 
 DEFAULT_WEIGHTS = {"production": 25, "cost": 20, "quality": 20, "capacity": 15,
                    "operational": 10, "delivery": 10, "resource": 0}
@@ -109,96 +114,121 @@ def reference_costs(df: pd.DataFrame) -> dict:
 
 
 def compute_kpis(df: pd.DataFrame, ref_costs: dict) -> dict:
-    """All KPIs for a slice of records (None = not computable from the data)."""
+    """All KPIs for a slice of records (None = not computable from the data).
+
+    Works on plain arrays: this runs once per plant and month, and table operations on such small slices cost far more than the sums."""
     k: dict = {"records": int(len(df))}
     if df.empty:
         return k
-    p = df.produced_qty
-    k["days"] = int(df["date"].nunique())
-    k["total_production"] = _sum(p)
+    c = {n: df[n].to_numpy(dtype=float) for n in NUM_COLS}
+    has = {n: ~np.isnan(v) for n, v in c.items()}
+    ref = _reference(df.product_id.to_numpy(dtype=float), ref_costs)
+    k["filled"] = _filled(has, ~np.isnan(ref))
+    tot = lambda n, m: float(c[n][m].sum())
+    p, hp = c["produced_qty"], has["produced_qty"]
+    with np.errstate(invalid="ignore"):
+        made, orders = p > 0, c["orders_completed"] > 0
+    days, day = np.unique(df["date"].to_numpy(), return_inverse=True)
+    k["days"] = int(len(days) - (1 if len(days) and pd.isna(days[-1]) else 0))
+    k["total_production"] = tot("produced_qty", hp) if hp.any() else None
     if k["total_production"] is None:
         return k
     k["avg_daily_output"] = _div(k["total_production"], k["days"])
-    daily = df.groupby("date").produced_qty.sum(min_count=1).dropna()
+    daily = np.bincount(day[hp], weights=p[hp], minlength=len(days))[np.bincount(day[hp], minlength=len(days)) > 0]
     if len(daily) >= 5 and daily.mean() > 0:
-        cv = float(daily.std(ddof=0) / daily.mean())
+        cv = float(daily.std() / daily.mean())
         k["output_cv"] = cv
         k["consistency"] = max(0.0, 1 - cv)
 
-    m = df.planned_qty.notna() & p.notna()
-    if m.any() and df.planned_qty[m].sum() > 0:
-        k["planned_total"] = float(df.planned_qty[m].sum())
-        k["target_achievement"] = float(p[m].sum() / df.planned_qty[m].sum())
-        k["plan_variance"] = float(p[m].sum() - df.planned_qty[m].sum())
-        m3 = m & df.rejected_qty.notna()
+    m = has["planned_qty"] & hp
+    if m.any() and tot("planned_qty", m) > 0:
+        k["planned_total"] = tot("planned_qty", m)
+        k["target_achievement"] = tot("produced_qty", m) / k["planned_total"]
+        k["plan_variance"] = tot("produced_qty", m) - k["planned_total"]
+        m3 = m & has["rejected_qty"]
         if m3.any():
-            k["production_efficiency"] = float((p[m3] - df.rejected_qty[m3]).sum() / df.planned_qty[m3].sum())
+            k["production_efficiency"] = float(np.divide((p[m3] - c["rejected_qty"][m3]).sum(), c["planned_qty"][m3].sum()))
 
     # cost
-    mc = df.total_cost.notna() & (p > 0)
+    mc = has["total_cost"] & made
     if mc.any():
-        k["total_cost"] = float(df.total_cost[mc].sum())
-        k["cost_per_unit"] = float(df.total_cost[mc].sum() / p[mc].sum())
-        ref = df.product_id.map(ref_costs)
-        mi = mc & ref.notna()
+        k["total_cost"] = tot("total_cost", mc)
+        k["cost_per_unit"] = k["total_cost"] / tot("produced_qty", mc)
+        mi = mc & ~np.isnan(ref)
         denom = float((p[mi] * ref[mi]).sum()) if mi.any() else 0.0
         if denom > 0:
-            k["cost_index"] = float(df.total_cost[mi].sum() / denom)
-        mt = mc & df.target_unit_cost.notna()
+            k["cost_index"] = tot("total_cost", mi) / denom
+        mt = mc & has["target_unit_cost"]
         if mt.any():
-            tgt = float((p[mt] * df.target_unit_cost[mt]).sum())
+            tgt = float((p[mt] * c["target_unit_cost"][mt]).sum())
             if tgt > 0:
-                k["cost_deviation_pct"] = float((df.total_cost[mt].sum() - tgt) / tgt)
+                k["cost_deviation_pct"] = (tot("total_cost", mt) - tgt) / tgt
     for src, name in (("energy_cost", "energy_cost_per_unit"), ("labor_cost", "labor_cost_per_unit")):
-        me = df[src].notna() & (p > 0)
+        me = has[src] & made
         if me.any():
-            k[name] = float(df[src][me].sum() / p[me].sum())
-            k[src + "_total"] = float(df[src][me].sum())
+            k[name] = tot(src, me) / tot("produced_qty", me)
+            k[src + "_total"] = tot(src, me)
 
     # quality
-    mr = df.rejected_qty.notna() & p.notna() & (p >= 0)
-    if mr.any() and p[mr].sum() > 0:
-        k["rejected_total"] = float(df.rejected_qty[mr].sum())
-        k["rejection_rate"] = float(df.rejected_qty[mr].sum() / p[mr].sum())
+    with np.errstate(invalid="ignore"):
+        mr = has["rejected_qty"] & hp & (p >= 0)
+    if mr.any() and tot("produced_qty", mr) > 0:
+        k["rejected_total"] = tot("rejected_qty", mr)
+        k["rejection_rate"] = k["rejected_total"] / tot("produced_qty", mr)
         k["acceptance_rate"] = 1 - k["rejection_rate"]
 
     # capacity
-    mk = df.capacity_available.notna() & p.notna()
-    if mk.any() and df.capacity_available[mk].sum() > 0:
-        cap = float(df.capacity_available[mk].sum())
+    mk = has["capacity_available"] & hp
+    if mk.any() and tot("capacity_available", mk) > 0:
+        cap = tot("capacity_available", mk)
         k["capacity_total"] = cap
-        k["capacity_utilization"] = float(p[mk].sum() / cap)
-        k["remaining_capacity"] = cap - float(p[mk].sum())
+        k["capacity_utilization"] = tot("produced_qty", mk) / cap
+        k["remaining_capacity"] = cap - tot("produced_qty", mk)
 
     # machine / operations
-    if df.downtime_hours.notna().any():
-        k["downtime_hours"] = _sum(df.downtime_hours)
-    if df.maintenance_downtime_hours.notna().any():
-        k["maintenance_downtime_hours"] = _sum(df.maintenance_downtime_hours)
-    ms = df.scheduled_hours.notna() & df.downtime_hours.notna()
-    if ms.any() and df.scheduled_hours[ms].sum() > 0:
-        k["machine_availability"] = float(1 - df.downtime_hours[ms].sum() / df.scheduled_hours[ms].sum())
+    for n in ("downtime_hours", "maintenance_downtime_hours"):
+        if has[n].any():
+            k[n] = tot(n, has[n])
+    ms = has["scheduled_hours"] & has["downtime_hours"]
+    if ms.any() and tot("scheduled_hours", ms) > 0:
+        k["machine_availability"] = 1 - tot("downtime_hours", ms) / tot("scheduled_hours", ms)
 
     # delivery
-    mo = df.orders_completed.notna() & df.orders_on_time.notna() & (df.orders_completed > 0)
+    mo = has["orders_on_time"] & orders
     if mo.any():
-        k["orders_completed"] = float(df.orders_completed[mo].sum())
-        k["orders_on_time"] = float(df.orders_on_time[mo].sum())
-        k["on_time_delivery"] = float(df.orders_on_time[mo].sum() / df.orders_completed[mo].sum())
-    ml = df.lead_time_days.notna() & df.orders_completed.notna() & (df.orders_completed > 0)
+        k["orders_completed"] = tot("orders_completed", mo)
+        k["orders_on_time"] = tot("orders_on_time", mo)
+        k["on_time_delivery"] = k["orders_on_time"] / k["orders_completed"]
+    ml = has["lead_time_days"] & orders
     if ml.any():
-        k["lead_time_days"] = float((df.lead_time_days[ml] * df.orders_completed[ml]).sum() / df.orders_completed[ml].sum())
-    elif df.lead_time_days.notna().any():
-        k["lead_time_days"] = float(df.lead_time_days.mean())
+        k["lead_time_days"] = float((c["lead_time_days"][ml] * c["orders_completed"][ml]).sum()) / tot("orders_completed", ml)
+    elif has["lead_time_days"].any():
+        k["lead_time_days"] = float(c["lead_time_days"][has["lead_time_days"]].mean())
 
     # resources
-    for c in ("material_availability_pct", "material_wastage_pct"):
-        if df[c].notna().any():
-            k[c] = float(df[c].mean())
-    mw = df.energy_kwh.notna() & (p > 0)
+    for n in ("material_availability_pct", "material_wastage_pct"):
+        if has[n].any():
+            k[n] = float(c[n][has[n]].mean())
+    mw = has["energy_kwh"] & made
     if mw.any():
-        k["energy_kwh_per_unit"] = float(df.energy_kwh[mw].sum() / p[mw].sum())
+        k["energy_kwh_per_unit"] = tot("energy_kwh", mw) / tot("produced_qty", mw)
     return k
+
+
+def _reference(pid: np.ndarray, ref_costs: dict) -> np.ndarray:
+    """The reference cost of each record's product, empty where there is none."""
+    u, at = np.unique(pid, return_inverse=True)
+    return np.array([ref_costs.get(x, np.nan) for x in u.tolist()], dtype=float)[at] if len(u) else np.empty(0)
+
+
+NEEDS = {"target_achievement": ("planned_qty", "produced_qty"), "consistency": ("produced_qty",), "acceptance_rate": ("rejected_qty", "produced_qty"), "capacity_utilization": ("capacity_available", "produced_qty"),
+         "machine_availability": ("scheduled_hours", "downtime_hours"), "on_time_delivery": ("orders_completed", "orders_on_time"), "lead_time_days": ("lead_time_days",),
+         "material_availability_pct": ("material_availability_pct",), "material_wastage_pct": ("material_wastage_pct",)}
+
+
+def _filled(has: dict, ref: np.ndarray) -> dict:
+    """For each metric, the share of records that hold everything it needs."""
+    return {**{k: float(np.logical_and.reduce([has[c] for c in cols]).mean()) for k, cols in NEEDS.items()}, "cost_index": float((has["total_cost"] & has["produced_qty"] & ref).mean())}
 
 
 def _present(v) -> bool:
@@ -207,47 +237,70 @@ def _present(v) -> bool:
 
 def score_plant(kpis: dict, weights: dict) -> dict:
     cats: dict = {}
+    share = kpis.get("filled") or {}
     for cat, mets in METRICS.items():
         avail, missing = [], []
         for key, (label, unit, w, xp, fp, req) in mets.items():
             v = kpis.get(key)
             if _present(v):
                 avail.append({"key": key, "label": label, "unit": unit, "value": float(v),
-                              "score": float(np.interp(v, xp, fp)), "weight_in_category": w,
+                              "score": float(np.interp(v, xp, fp)), "weight_in_category": w, "filled": share.get(key, 1.0),
                               "band": {"x": xp, "score": fp}})
             else:
                 missing.append({"key": key, "label": label, "requires": req})
         tw = sum(a["weight_in_category"] for a in avail)
         cats[cat] = {"label": CATEGORY_LABELS[cat], "weight": float(weights.get(cat, 0)),
                      "score": (sum(a["score"] * a["weight_in_category"] for a in avail) / tw) if avail else None,
-                     "metrics": avail, "missing": missing}
+                     "metrics": avail, "missing": missing, "coverage": sum(a["weight_in_category"] * a["filled"] for a in avail) / sum(m[2] for m in mets.values())}
     active = {c: v for c, v in cats.items() if v["weight"] > 0}
     avail_w = sum(v["weight"] for v in active.values() if v["score"] is not None)
     total_w = sum(v["weight"] for v in active.values())
     overall = (sum(v["weight"] * v["score"] for v in active.values() if v["score"] is not None) / avail_w) if avail_w > 0 else None
     for v in cats.values():
         v["weight_normalised"] = (v["weight"] / avail_w) if (avail_w > 0 and v["score"] is not None and v["weight"] > 0) else 0.0
-    return {"overall_score": overall, "coverage": (avail_w / total_w) if total_w > 0 else 0.0, "categories": cats}
+    return {"overall_score": overall, "coverage": (sum(v["weight"] * v["coverage"] for v in active.values()) / total_w) if total_w > 0 else 0.0, "categories": cats}
 
 
-def rank_plants(plants: dict, weights: dict, min_coverage: float = 0.4) -> list[dict]:
+LOW = "Low coverage — not reliably comparable"
+
+
+def reliability(r: dict, least: float) -> dict:
+    """In words: can this score be trusted next to the others, what is missing, and why that matters."""
+    active = {c: v for c, v in r["categories"].items() if v["weight"] > 0}
+    miss = [{"category": v["label"], "metric": m["label"], "filled": 0.0} for v in active.values() for m in v["missing"]] + [{"category": v["label"], "metric": m["label"], "filled": m["filled"]} for v in active.values() for m in v["metrics"] if m["filled"] < 0.95]
+    cov, have = r["coverage"], [v["label"].lower() for v in active.values() if v["score"] is not None]
+    gone = [v["label"].lower() for v in active.values() if v["coverage"] < 0.5]
+    base = {"coverage": cov, "needed": least, "missing": miss, "comparable": False}
+    if r["partial_score"] is None:
+        return {**base, "level": "none", "label": "No score", "text": "None of the scored measures can be calculated from the records."}
+    if cov < least:
+        return {**base, "level": "low", "label": LOW, "text": f"Only {cov * 100:.0f}% of the scoring weight has data; {least * 100:.0f}% is needed. " + (f"Missing or mostly missing: {', '.join(gone)}. " if gone else "") + f"A score from {', '.join(have)} alone could make the plant look better or worse than it is, so it is not scored or ranked."}
+    if cov < 0.95:
+        return {**base, "level": "partial", "comparable": True, "label": f"Based on {cov * 100:.0f}% of the scoring weight", "text": f"{cov * 100:.0f}% of the scoring weight has data. " + (f"Missing: {', '.join(gone)}. " if gone else "Some records are not filled in. ") + "Compare it with care: the missing part could raise or lower the score."}
+    return {**base, "level": "full", "comparable": True, "label": "Reliable", "text": "All scored measures have data."}
+
+
+def rank_plants(plants: dict, weights: dict, min_coverage: float = MIN_COVERAGE) -> list[dict]:
     """plants: {plant_id: (name, kpis)} -> ranked list with strengths/weaknesses/key factors."""
     rows = []
     for pid, (name, kpis) in plants.items():
         s = score_plant(kpis, weights)
-        rows.append({"plant_id": pid, "plant": name, "kpis": kpis, **s})
+        r = {"plant_id": pid, "plant": name, "kpis": kpis, **s, "partial_score": s["overall_score"]}
+        if s["coverage"] < min_coverage:
+            r["overall_score"] = None
+        rows.append({**r, "reliability": reliability(r, min_coverage)})
     # network average per category (over plants that have a score)
     avg = {}
     for c in CATEGORY_LABELS:
         vals = [r["categories"][c]["score"] for r in rows if r["categories"][c]["score"] is not None]
         avg[c] = float(np.mean(vals)) if vals else None
-    eligible = [r for r in rows if r["overall_score"] is not None and r["coverage"] >= min_coverage]
+    eligible = [r for r in rows if r["overall_score"] is not None]
     eligible.sort(key=lambda r: -r["overall_score"])
     for i, r in enumerate(eligible, 1):
         r["rank"] = i
     for r in rows:
         r.setdefault("rank", None)
-        if r["overall_score"] is None:
+        if r["partial_score"] is None:
             r["status"] = "insufficient_data"
         elif r["coverage"] < min_coverage:
             r["status"] = "low_coverage"

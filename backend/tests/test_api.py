@@ -219,7 +219,7 @@ def test_master_data_crud_and_admin_token(client, monkeypatch):
     plants = client.get("/api/master/plants").json()
     assert any(p["is_demo"] for p in plants)
     comp = client.get("/api/master/compatibility").json()
-    assert len(comp) == 10
+    assert len(comp) == 15   # 10 original + 5 for Pondicherry and Guwahati
     r = client.patch(f"/api/master/compatibility/{comp[0]['id']}", json={"daily_capacity_units": 123456})
     assert r.json()["daily_capacity_units"] == 123456
     assert client.post("/api/master/plants", json={"code": "XYZ", "name": "Test Plant"}).status_code == 201

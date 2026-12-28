@@ -4,8 +4,9 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 import { Download } from 'lucide-react'
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, Empty, ErrorBox, FilterBar, ScoreCell, Select, Spinner, Tabs } from '../components/ui'
+import { DatasetFreshness, Freshness, Missing, Score } from '../components/reliability'
 import ScoreExplain from '../components/ScoreExplain'
-import { PALETTE, download, fmt, inr, monthLabel, pct, score, useFetch } from '../lib'
+import { PALETTE, download, fmt, inr, monthLabel, pct, useFetch } from '../lib'
 
 const GR = ['day', 'week', 'month', 'quarter', 'year']
 
@@ -22,20 +23,22 @@ function PlantView({ id }: { id: number }) {
   const ch = (key: string, name: string, f: (v: any) => string, domain?: any) => (
     <Card title={name}><div className="h-52">{rows.some((x: any) => x[key] != null) ? <ResponsiveContainer><LineChart data={rows} margin={{ right: 12 }}><CartesianGrid stroke="#222225" />
       <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={20} /><YAxis tickFormatter={f} domain={domain} tick={{ fontSize: 11 }} width={52} /><Tooltip formatter={(v: any) => f(v)} />
-      <Line type="monotone" dataKey={key} stroke="#c6e86b" strokeWidth={2} dot={rows.length < 30} connectNulls /></LineChart></ResponsiveContainer> : <Empty title="Not available" hint="Needs data not present in this dataset, or a longer period." />}</div></Card>)
+      <Line type="monotone" dataKey={key} stroke="#8b6cff" strokeWidth={2} dot={rows.length < 30} connectNulls /></LineChart></ResponsiveContainer> : <Empty title="Not available" hint="Needs data not present in this dataset, or a longer period." />}</div></Card>)
   const k = r?.kpis || {}
   return (
     <div className="space-y-4">
+      {d.data.freshness?.to !== d.data.dataset?.freshness?.to && <Freshness f={{ ...d.data.freshness, title: `${p.name}: ${d.data.freshness.title.toLowerCase()}` }} />}
       <Card title={<>{p.name} <span className="text-muted font-normal">· {p.location}, {p.state} · {p.region}</span></>} action={<div className="flex gap-2">
         <Badge tone={p.status === 'Operational' ? 'green' : 'amber'}>{p.status}</Badge>
         <Btn kind="ghost" onClick={() => download(`/api/export/plant/${id}?${query({ format: 'xlsx' })}`).catch(e => setErr(e.message))}><Download size={14} />Plant report</Btn></div>}>
         {err && <ErrorBox message={err} />}
         <div className="grid sm:grid-cols-4 gap-4 text-sm">
-          <div><div className="text-xs text-muted">Overall score</div><div className="font-display text-3xl text-ink">{r ? score(r.overall_score) : '–'}</div></div>
+          <div><div className="text-xs text-muted">Overall score</div><div className="mt-1">{r ? <Score p={r} big /> : <span className="font-display text-3xl">–</span>}</div></div>
           <div><div className="text-xs text-muted">Rank</div><div className="font-display text-3xl text-ink">{r?.rank ?? '–'}<span className="text-sm text-dim"> of {d.data.network_size}</span></div></div>
           <div><div className="text-xs text-muted">Registered capacity</div><div className="font-medium">{p.registered_capacity_units_per_day ? fmt(p.registered_capacity_units_per_day) + ' units/day' : '–'}</div></div>
           <div><div className="text-xs text-muted">Capabilities</div><div>{(p.capabilities || []).join(', ') || '–'}</div></div>
         </div>
+        {r?.reliability && r.reliability.level !== 'full' && <div className="mt-4 rounded-xl border border-warn/40 bg-warn/10 p-3 text-sm"><p className="text-warn font-medium">{r.reliability.label}</p><p className="text-soft mt-0.5">{r.reliability.text}</p><Missing r={r.reliability} /></div>}
         {p.is_demo && <p className="text-xs text-muted mt-3">{p.notes}</p>}
       </Card>
       {!r ? <Empty title="No data for this plant in the selected period" /> : <>
@@ -45,7 +48,7 @@ function PlantView({ id }: { id: number }) {
             ['Machine availability', k.machine_availability != null ? pct(k.machine_availability) : 'n/a'], ['On-time delivery', k.on_time_delivery != null ? pct(k.on_time_delivery) : 'n/a'],
             ['Downtime (h)', k.downtime_hours != null ? fmt(k.downtime_hours) : 'n/a'], ['Plan achievement', k.target_achievement != null ? pct(k.target_achievement) : 'n/a'],
             ['Lead time (days)', k.lead_time_days?.toFixed(1) ?? 'n/a'], ['Remaining capacity', k.remaining_capacity != null ? fmt(k.remaining_capacity) : 'n/a']].map(([a, b]) =>
-            <div key={a} className="bg-card border border-line rounded-2xl px-3 py-2"><div className="text-xs text-muted">{a}</div><div className="font-medium">{b}</div></div>)}
+            <div key={a} className="glass rounded-2xl px-3 py-2"><div className="text-xs text-muted">{a}</div><div className="font-medium">{b}</div></div>)}
         </div>
         <div className="flex items-center gap-2 text-sm"><span className="text-muted">Trend interval</span><Select value={gran} onChange={e => setGran(e.target.value)}>{GR.map(g => <option key={g}>{g}</option>)}</Select>
           {t.data?.note && <span className="text-xs text-warn">{t.data.note}</span>}{gran === 'day' && <span className="text-xs text-muted">Scores are calculated for week and longer intervals.</span>}</div>
@@ -82,8 +85,9 @@ function Compare() {
         <Card title="Side-by-side KPIs" action={<Btn kind="ghost" onClick={() => download(`/api/export/comparison?${query({ plant_ids: ids.join(','), format: 'xlsx' })}`).catch(e => setErr(e.message))}><Download size={14} />Export</Btn>}>
           {err && <ErrorBox message={err} />}
           <table className="w-full"><thead><tr><th></th>{c.data.plants.map((p: any) => <th key={p.plant_id}>{p.plant}</th>)}</tr></thead><tbody>
-            <tr><td className="font-medium">Overall score</td>{c.data.plants.map((p: any) => <td key={p.plant_id}><ScoreCell v={p.overall_score} /> <span className="text-xs text-muted">rank {p.rank ?? '–'}</span></td>)}</tr>
+            <tr><td className="font-medium">Overall score</td>{c.data.plants.map((p: any) => <td key={p.plant_id}><Score p={p} /> <span className="text-xs text-muted">{p.rank ? `rank ${p.rank}` : 'not ranked'}</span></td>)}</tr>
             {rows.map(([l, f]) => <tr key={l}><td className="text-soft">{l}</td>{c.data.plants.map((p: any) => <td key={p.plant_id}>{f(p.kpis)}</td>)}</tr>)}</tbody></table></Card>
+        {c.data.plants.filter((p: any) => !p.reliability?.comparable).map((p: any) => <p key={p.plant_id} className="text-sm text-warn rounded-xl border border-warn/40 p-3">{p.plant}: {p.reliability.label}. {p.reliability.text}</p>)}
         <Card title="Category scores"><div className="h-72"><ResponsiveContainer><BarChart data={chart}><CartesianGrid stroke="#222225" vertical={false} /><XAxis dataKey="cat" /><YAxis domain={[0, 100]} /><Tooltip /><Legend />
           {c.data.plants.map((p: any, i: number) => <Bar key={p.plant} dataKey={p.plant} fill={PALETTE[i % PALETTE.length]} radius={[3, 3, 0, 0]} />)}</BarChart></ResponsiveContainer></div></Card></>}
     </div>)
@@ -98,6 +102,7 @@ export default function PlantAnalytics() {
     <div>
       <div className="flex items-center justify-between mb-4"><h1 className="font-display text-[2rem] leading-tight text-ink">Plant Analytics</h1>
         {tab === 'Plant detail' && <Select value={pid ?? ''} onChange={e => nav(`/plants/${e.target.value}`)}>{plants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>}</div>
+      <DatasetFreshness />
       <FilterBar showProduct showPlants={false} />
       <Tabs tabs={['Plant detail', 'Compare plants']} value={tab} onChange={setTab} />
       {tab === 'Plant detail' ? (pid ? <PlantView id={pid} key={pid} /> : <Empty title="No plants registered" />) : <Compare />}

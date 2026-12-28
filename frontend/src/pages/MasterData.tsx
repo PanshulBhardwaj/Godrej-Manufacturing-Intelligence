@@ -2,28 +2,11 @@ import { useState } from 'react'
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, ErrorBox, Input, Select, Spinner, Tabs } from '../components/ui'
 import { api, fmt, useFetch } from '../lib'
+import Plants from '../components/PlantAdmin'
 
 function useSave(reload: () => void, refresh: () => void) {
   const [err, setErr] = useState('')
-  return { err, save: async (path: string, body: any, method = 'PATCH') => { try { setErr(''); await api(path, { method, body }); reload(); refresh() } catch (e: any) { setErr(e.message) } } }
-}
-
-function Plants() {
-  const { refreshDatasets } = useApp()
-  const { data, reload, loading } = useFetch<any[]>('/api/master/plants')
-  const { err, save } = useSave(reload, refreshDatasets)
-  const [f, setF] = useState({ code: '', name: '', location: '', state: '', region: '', registered_capacity_units_per_day: '' })
-  if (!data) return <Spinner />
-  return <div className="space-y-4">{err && <ErrorBox message={err} />}
-    <Card><table className="w-full"><thead><tr><th>Code</th><th>Name</th><th>Location</th><th>Region</th><th>Capabilities</th><th>Registered capacity (units/day)</th><th>Status</th><th>Origin</th></tr></thead>
-      <tbody>{data?.map(p => <tr key={p.id}><td>{p.code}</td><td className="font-medium">{p.name}</td><td>{p.location}, {p.state}</td><td>{p.region}</td><td>{(p.capabilities || []).join(', ')}</td>
-        <td><Input type="number" className="w-32" defaultValue={p.registered_capacity_units_per_day ?? ''} onBlur={e => e.target.value !== String(p.registered_capacity_units_per_day ?? '') && save(`/api/master/plants/${p.id}`, { registered_capacity_units_per_day: e.target.value ? Number(e.target.value) : null })} /></td>
-        <td><Select defaultValue={p.status} onChange={e => save(`/api/master/plants/${p.id}`, { status: e.target.value })}>{['Operational', 'Maintenance', 'Shut down', 'Planned'].map(s => <option key={s}>{s}</option>)}</Select></td>
-        <td>{p.is_demo ? <Badge tone="amber">demo</Badge> : <Badge>user</Badge>}</td></tr>)}</tbody></table>
-      <p className="text-xs text-muted mt-2">Demo plants: locations are public; capabilities and capacities are demonstration assumptions, not Godrej data.</p></Card>
-    <Card title="Add a plant"><div className="flex flex-wrap gap-2 items-end">{(['code', 'name', 'location', 'state', 'region'] as const).map(k => <label key={k} className="text-xs text-muted flex flex-col gap-1 capitalize">{k}<Input value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} /></label>)}
-      <label className="text-xs text-muted flex flex-col gap-1">Capacity (units/day)<Input type="number" value={f.registered_capacity_units_per_day} onChange={e => setF({ ...f, registered_capacity_units_per_day: e.target.value })} /></label>
-      <Btn disabled={!f.code || !f.name} onClick={() => save('/api/master/plants', { ...f, registered_capacity_units_per_day: f.registered_capacity_units_per_day ? Number(f.registered_capacity_units_per_day) : null }, 'POST').then(() => setF({ code: '', name: '', location: '', state: '', region: '', registered_capacity_units_per_day: '' }))}>Add plant</Btn></div></Card></div>
+  return { err, save: async (path: string, body: any, method = 'PATCH') => { try { setErr(''); await api(path, { method, body }); reload(); refresh(); return true } catch (e: any) { setErr(e.message); reload(); return false } } }
 }
 
 function Products() {

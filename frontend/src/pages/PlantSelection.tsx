@@ -1,24 +1,13 @@
-import { FormEvent, useEffect, useRef, useState } from 'react'
-import { AlertCircle, ChevronDown, ChevronRight, Download, Trophy } from 'lucide-react'
+import { Fragment, FormEvent, useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, Download, Trophy } from 'lucide-react'
 import { useApp } from '../ctx'
-import { Badge, Btn, Card, Drawer, Empty, ErrorBox, Input, ScoreCell, Select, Spinner, Tabs } from '../components/ui'
-import { api, download, fmt, inr, pct, useFetch } from '../lib'
+import { Badge, Btn, Card, Drawer, Empty, ErrorBox, Field, Input, ScoreCell, Select, Spinner, Tabs } from '../components/ui'
+import { addDays, api, download, fmt, inr, pct, useFetch } from '../lib'
 
-const iso = (d: Date) => d.toISOString().slice(0, 10)
-const addDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d) }
 const unit = (c: any) => c.unit === '%' ? pct(c.value, 2) : c.unit === 'x' ? `${c.value.toFixed(2)}×` : c.value.toFixed(3)
 
 type Errs = Record<string, string>
 
-function Field({ id, label, help, error, children }: { id: string; label: string; help?: string; error?: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-soft mb-1">{label}</label>
-      {children}
-      {error ? <p id={`${id}-err`} className="text-xs text-bad mt-1 flex items-center gap-1"><AlertCircle size={12} />{error}</p>
-        : help && <p id={`${id}-help`} className="text-xs text-muted mt-1">{help}</p>}
-    </div>)
-}
 
 function Breakdown({ r }: { r: any }) {
   const s = r.suitability
@@ -67,7 +56,7 @@ function Results({ res }: { res: any }) {
       {res.ranking.length > 0 && <Card title={`Product-specific ranking (${res.ranking.length} feasible plant${res.ranking.length > 1 ? 's' : ''})`}>
         <div className="overflow-x-auto"><table className="w-full">
           <thead><tr><th></th><th>Plant</th><th>Suitability</th><th>Est. cost</th><th>Free capacity / day</th><th>Time and delivery</th><th>Quality</th></tr></thead>
-          <tbody>{res.ranking.map((r: any) => <>
+          <tbody>{res.ranking.map((r: any) => <Fragment key={r.plant_id}>
             <tr key={r.plant_id} className="hover:bg-card2">
               <td className="w-8"><button aria-label={open === r.plant_id ? 'Hide details' : 'Show details'} aria-expanded={open === r.plant_id} className="p-1 rounded hover:bg-card2 cursor-pointer" onClick={() => setOpen(open === r.plant_id ? null : r.plant_id)}>{open === r.plant_id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button></td>
               <td><span className="font-semibold mr-2">{r.rank}</span><span className="font-medium text-accent">{r.plant}</span><div className="text-xs text-muted ml-5">Overall plant rank: {r.overall_plant_rank ?? '–'}</div></td>
@@ -81,7 +70,7 @@ function Results({ res }: { res: any }) {
                 <div><div className="font-medium text-bad mb-1">Limitations</div>{r.limitations.length ? <ul className="list-disc ml-4">{r.limitations.map((a: string) => <li key={a}>{a}</li>)}</ul> : <span className="text-muted">None found.</span>}</div>
                 <div><div className="font-medium mb-1">Why this rank</div><ul className="list-disc ml-4">{r.reasons.map((a: string) => <li key={a}>{a}</li>)}</ul>
                   <button className="text-accent underline mt-2 cursor-pointer" onClick={() => setSel(r)}>See the full score breakdown</button></div></div></td></tr>}
-          </>)}</tbody></table></div>
+          </Fragment>)}</tbody></table></div>
         <p className="text-xs text-muted mt-3">A plant ranks here on how well it suits this order. It can differ from its overall performance rank.</p>
       </Card>}
 
@@ -99,7 +88,7 @@ function NewRequest() {
   const { datasetId, dataset } = useApp()
   const prods = useFetch<any[]>('/api/master/products')
   const cfg = useFetch<any>('/api/recommendations/config')
-  const [f, setF] = useState({ product_id: '', quantity: '', start_date: addDays(0), deadline: addDays(45), min_acc: '', objective: 'balanced', h_from: '', h_to: '' })
+  const [f, setF] = useState({ product_id: '', quantity: '', start_date: addDays(null, 0), deadline: addDays(null, 45), min_acc: '', objective: 'balanced', h_from: '', h_to: '' })
   const [custom, setCustom] = useState<Record<string, number> | null>(null)
   const [errs, setErrs] = useState<Errs>({})
   const [sumErrs, setSumErrs] = useState<Errs>({})  // shown only after a submit attempt, so blur-validation can't shift the layout mid-click
@@ -107,6 +96,7 @@ function NewRequest() {
   const [busy, setBusy] = useState(false)
   const [srv, setSrv] = useState('')
   const summary = useRef<HTMLDivElement>(null)
+  const live = useRef(datasetId); live.current = datasetId
   useEffect(() => { setRes(null) }, [datasetId])
   const set = (p: Partial<typeof f>) => setF({ ...f, ...p })
 
@@ -130,8 +120,9 @@ function NewRequest() {
     if (Object.keys(e).length) { setTimeout(() => summary.current?.focus(), 0); return }
     setBusy(true)
     try {
-      setRes(await api('/api/recommendations', { body: { dataset_id: datasetId, product_id: Number(f.product_id), quantity: Number(f.quantity), start_date: f.start_date, deadline: f.deadline || null,
-        min_acceptance_pct: f.min_acc ? Number(f.min_acc) : null, objective: f.objective, weights: custom || undefined, history_from: f.h_from || undefined, history_to: f.h_to || undefined } }))
+      const at = datasetId, r = await api('/api/recommendations', { body: { dataset_id: datasetId, product_id: Number(f.product_id), quantity: Number(f.quantity), start_date: f.start_date, deadline: f.deadline || null,
+        min_acceptance_pct: f.min_acc ? Number(f.min_acc) : null, objective: f.objective, weights: custom || undefined, history_from: f.h_from || undefined, history_to: f.h_to || undefined } })
+      if (at === live.current) setRes(r)
     } catch (x: any) { setSrv(x.message); setRes(null) } finally { setBusy(false) }
   }
   const objs = cfg.data?.objectives || {}
@@ -140,7 +131,7 @@ function NewRequest() {
 
   return (
     <div className="grid 2xl:grid-cols-[21rem_1fr] gap-4 items-start">
-      <form onSubmit={submit} noValidate className="bg-card border border-line rounded-2xl p-4 space-y-3 2xl:sticky 2xl:top-4" aria-label="Order details">
+      <form onSubmit={submit} noValidate className="glass rounded-2xl p-4 space-y-3 2xl:sticky 2xl:top-4" aria-label="Order details">
         <h2 className="text-sm font-semibold text-soft">Order details</h2>
         {errList.length > 0 && <div ref={summary} tabIndex={-1} role="alert" className="bg-bad/15 border border-bad/30 rounded-xl p-2 text-sm text-bad">
           <div className="font-medium">Fix {errList.length} problem{errList.length > 1 ? 's' : ''} to continue</div>
@@ -187,13 +178,14 @@ function NewRequest() {
 function History() {
   const h = useFetch<any[]>('/api/recommendations')
   const [open, setOpen] = useState<any>(null)
+  const [err, setErr] = useState('')
   if (h.error) return <ErrorBox message={h.error} />
   if (!h.data) return <Spinner />
   return !h.data.length ? <Empty title="No recommendations yet" hint="Each ranking you run is saved here for audit." /> : (
     <div className="space-y-4"><Card><table className="w-full"><thead><tr><th>#</th><th>When</th><th>Product</th><th>Quantity</th><th>Objective</th><th>Deadline</th><th>Recommended</th><th>Data</th><th></th></tr></thead>
       <tbody>{h.data.map(r => <tr key={r.id}><td>{r.id}</td><td>{r.created_at.slice(0, 16).replace('T', ' ')}</td><td>{r.product}</td><td>{fmt(r.quantity)}</td><td>{r.objective}</td><td>{r.deadline ?? '–'}</td><td className="font-medium">{r.recommended ?? <span className="text-dim">none feasible</span>}</td>
-        <td><Badge tone={r.data_type === 'simulated' ? 'amber' : 'green'}>{r.data_type}</Badge></td><td><Btn kind="ghost" onClick={() => api(`/api/recommendations/${r.id}`).then(setOpen)}>Open</Btn></td></tr>)}</tbody></table></Card>
-      {open && <Results res={open} />}</div>)
+        <td><Badge tone={r.data_type === 'simulated' ? 'amber' : 'green'}>{r.data_type}</Badge></td><td><Btn kind="ghost" onClick={() => api(`/api/recommendations/${r.id}`).then(setOpen).catch(e => setErr(e.message))}>Open</Btn></td></tr>)}</tbody></table></Card>
+      {err && <ErrorBox message={err} />}{open && <Results key={open.id} res={open} />}</div>)
 }
 
 export default function PlantSelection() {

@@ -10,6 +10,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from ..models import Dataset, Plant, Product, ProductCategory, ProductionRecord, Setting
+from . import freshness as fr
 from . import scoring as sc
 
 
@@ -27,6 +28,8 @@ class Filters:
     product_id: int | None = None
     category_id: int | None = None
     upload_id: int | None = None
+    scope: tuple | None = None       # plants this person may see; None = all. Set by the server, never by the client
+    hide: tuple = ()                 # columns this person may not see
 
     def describe(self) -> dict:
         return {"date_from": str(self.date_from) if self.date_from else None,
@@ -36,6 +39,27 @@ class Filters:
 
 
 # ---------- settings ----------
+def get_min_coverage(db: Session) -> float:
+    row = db.get(Setting, "rules")
+    return float((row.value if row else {}).get("min_coverage", sc.MIN_COVERAGE))
+
+
+def set_rules(db: Session, min_coverage: float | None, aging_after: int | None, stale_after: int | None) -> dict:
+    """Limits for judging data. The scoring formula itself is not a setting."""
+    row = db.get(Setting, "rules")
+    v = dict(row.value if row else {})
+    v |= {k: x for k, x in (("min_coverage", min_coverage), ("aging_after", aging_after), ("stale_after", stale_after)) if x is not None}
+    lim = {**fr.DEFAULT, **{k: v[k] for k in fr.DEFAULT if k in v}}
+    if lim["aging_after"] >= lim["stale_after"]:
+        raise ApiError(422, "bad_limits", "Data must count as aging before it counts as stale.")
+    db.merge(Setting(key="rules", value=v)); db.commit()
+    return get_rules(db)
+
+
+def get_rules(db: Session) -> dict:
+    return {"min_coverage": get_min_coverage(db), **fr.limits(db)}
+
+
 def get_weights(db: Session) -> dict:
     row = db.get(Setting, "weights")
     w = dict(sc.DEFAULT_WEIGHTS)
@@ -94,10 +118,15 @@ def load_frame(db: Session, f: Filters) -> tuple[pd.DataFrame, Dataset]:
         stmt = stmt.where(Product.category_id == f.category_id)
     if f.upload_id:
         stmt = stmt.where(R.upload_id == f.upload_id)
+    if f.scope is not None:
+        stmt = stmt.where(R.plant_id.in_(f.scope))
     df = pd.read_sql(stmt, db.connection())
     df["date"] = pd.to_datetime(df["date"])
     for c in sc.NUM_COLS + ["product_id", "category_id"]:
         df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
+    for c in f.hide:                 # removed here, so nothing calculated later can contain them
+        if c in df:
+            df[c] = np.nan
     return df, ds
 
 
@@ -129,6 +158,8 @@ def _clean(o):
         return [_clean(v) for v in o]
     if isinstance(o, (np.floating, float)):
         return None if (np.isnan(o) or np.isinf(o)) else float(o)
+    if isinstance(o, np.bool_):
+        return bool(o)
     if isinstance(o, (np.integer,)):
         return int(o)
     if isinstance(o, (pd.Timestamp, date)):
@@ -136,13 +167,24 @@ def _clean(o):
     return o
 
 
+def freshness(db: Session, dataset_id: int, records: int | None = None, plant_id: int | None = None) -> dict:
+    """Age of the newest usable production record of a dataset, or of one plant in it."""
+    from .automation import today
+    w = [ProductionRecord.dataset_id == dataset_id, *([ProductionRecord.plant_id == plant_id] if plant_id else [])]
+    if records is None:
+        records = db.scalar(select(func.count(ProductionRecord.id)).where(*w))
+    u, a, b = db.execute(select(func.count(ProductionRecord.id), func.min(ProductionRecord.date), func.max(ProductionRecord.date)).where(*w, ProductionRecord.produced_qty.is_not(None))).one()
+    return fr.describe(a, b, records, u, today(), fr.limits(db))
+
+
 def dataset_summary(db: Session, ds: Dataset) -> dict:
     n, mn, mx = db.execute(select(func.count(ProductionRecord.id), func.min(ProductionRecord.date),
                                   func.max(ProductionRecord.date)).where(ProductionRecord.dataset_id == ds.id)).one()
+    fresh = freshness(db, ds.id, n)
     plants = db.scalar(select(func.count(func.distinct(ProductionRecord.plant_id))).where(ProductionRecord.dataset_id == ds.id))
     return {"id": ds.id, "name": ds.name, "source": ds.source, "data_type": ds.data_type, "is_demo": ds.is_demo,
             "description": ds.description, "created_at": ds.created_at.isoformat() if ds.created_at else None,
-            "record_count": n, "date_min": str(mn) if mn else None, "date_max": str(mx) if mx else None, "plant_count": plants}
+            "freshness": fresh, "record_count": n, "date_min": str(mn) if mn else None, "date_max": str(mx) if mx else None, "plant_count": plants}
 
 
 # ---------- rankings ----------
@@ -156,14 +198,15 @@ def rankings(db: Session, f: Filters, compare_previous: bool = True) -> dict:
     cur = slice_dates(full, f.date_from, f.date_to)
     if cur.empty:
         return {**out, "empty": True, "plants": [], "message": "No records in the selected period."}
-    ranked = sc.rank_plants(_plant_kpis(cur, ref), weights)
+    least = get_min_coverage(db)
+    ranked = sc.rank_plants(_plant_kpis(cur, ref), weights, least)
     prev_info = None
     if compare_previous:
         w = _previous_window(f, full)
         if w:
             pdf = slice_dates(full, *w)
             if not pdf.empty:
-                prev = {r["plant_id"]: r for r in sc.rank_plants(_plant_kpis(pdf, ref), weights)}
+                prev = {r["plant_id"]: r for r in sc.rank_plants(_plant_kpis(pdf, ref), weights, least)}
                 prev_info = {"date_from": str(w[0]), "date_to": str(w[1])}
                 for r in ranked:
                     p = prev.get(r["plant_id"])
@@ -171,8 +214,12 @@ def rankings(db: Session, f: Filters, compare_previous: bool = True) -> dict:
                     if p and p["overall_score"] is not None and r["overall_score"] is not None:
                         r["score_change"] = r["overall_score"] - p["overall_score"]
                         r["rank_change"] = (p["rank"] - r["rank"]) if (p["rank"] and r["rank"]) else None
+    if not (f.plant_ids or f.product_id or f.category_id or f.upload_id):      # registered but without records: listed, never scored
+        have = {r["plant_id"] for r in ranked}
+        out["unscored"] = [{"plant_id": p.id, "plant": p.name, "status": p.status, "reason": "Insufficient data"}
+                           for p in db.scalars(select(Plant).where(Plant.status != "Archived").order_by(Plant.name)) if p.id not in have and (f.scope is None or p.id in f.scope)]
     period = {"date_from": str(cur.date.min().date()), "date_to": str(cur.date.max().date())}
-    return _clean({**out, "empty": False, "plants": ranked, "period": period, "previous_period": prev_info,
+    return _clean({**out, "empty": False, "min_coverage": least, "plants": ranked, "period": period, "previous_period": prev_info,
                    "reference_costs": {str(int(k)): v for k, v in ref.items()}})
 
 
@@ -192,10 +239,10 @@ def trends(db: Session, f: Filters, granularity: str = "month") -> dict:
     df = df.copy()
     per = df.date.dt.to_period(FREQ[granularity])
     df["period"] = per.dt.start_time.dt.strftime("%Y-%m-%d")
-    rows, network = [], []
+    rows, network, least = [], [], get_min_coverage(db)
     for period, g in df.groupby("period"):
         pk = _plant_kpis(g, ref)
-        ranked = sc.rank_plants(pk, weights) if granularity != "day" else []
+        ranked = sc.rank_plants(pk, weights, least) if granularity != "day" else []
         rk = {r["plant_id"]: r for r in ranked}
         for pid, (name, k) in pk.items():
             r = rk.get(pid)
@@ -225,15 +272,15 @@ def overview(db: Session, f: Filters) -> dict:
     weights = get_weights(db)
     ref = sc.reference_costs(full)
     net = sc.compute_kpis(df, ref)
-    ranked = sc.rank_plants(_plant_kpis(df, ref), weights)
+    ranked = sc.rank_plants(_plant_kpis(df, ref), weights, get_min_coverage(db))
     scored = [r for r in ranked if r["rank"]]
     plants = [{"plant_id": r["plant_id"], "plant": r["plant"], "score": r["overall_score"], "rank": r["rank"],
-               "coverage": r["coverage"], "status": r["status"], **{k: r["kpis"].get(k) for k in (
+               "coverage": r["coverage"], "status": r["status"], "partial_score": r["partial_score"], "reliability": r["reliability"], **{k: r["kpis"].get(k) for k in (
                    "total_production", "total_cost", "cost_index", "cost_per_unit", "acceptance_rate", "rejection_rate",
                    "capacity_utilization", "machine_availability", "downtime_hours", "on_time_delivery")}} for r in ranked]
     t = trends(db, f, "month")
     avg_score = float(np.mean([r["overall_score"] for r in scored])) if scored else None
-    return _clean({**base, "empty": False, "network": net, "avg_score": avg_score, "plant_count": len(ranked),
+    return _clean({**base, "empty": False, "network": net, "avg_score": avg_score, "plant_count": len(ranked), "scored_count": len(scored), "min_coverage": get_min_coverage(db),
                    "best": ({"plant": scored[0]["plant"], "score": scored[0]["overall_score"]} if scored else None),
                    "lowest": ({"plant": scored[-1]["plant"], "score": scored[-1]["overall_score"]} if len(scored) > 1 else None),
                    "plants": plants, "monthly": t.get("rows", []), "monthly_network": t.get("network", [])})
@@ -249,14 +296,15 @@ def plant_detail(db: Session, plant_id: int, f: Filters) -> dict:
     weights = get_weights(db)
     ref = sc.reference_costs(full)
     cur = slice_dates(full, f.date_from, f.date_to)
-    ranked = sc.rank_plants(_plant_kpis(cur, ref), weights) if not cur.empty else []
+    least = get_min_coverage(db)
+    ranked = sc.rank_plants(_plant_kpis(cur, ref), weights, least) if not cur.empty else []
     me = next((r for r in ranked if r["plant_id"] == plant_id), None)
     hist = []
     if not cur.empty:
         cur = cur.copy()
         cur["period"] = cur.date.dt.to_period("M").dt.start_time.dt.strftime("%Y-%m-%d")
         for period, g in cur.groupby("period"):
-            rk = sc.rank_plants(_plant_kpis(g, ref), weights)
+            rk = sc.rank_plants(_plant_kpis(g, ref), weights, least)
             mine = next((r for r in rk if r["plant_id"] == plant_id), None)
             if mine:
                 hist.append({"period": period, "score": mine["overall_score"], "rank": mine["rank"], "of": sum(1 for r in rk if r["rank"])})
@@ -267,7 +315,7 @@ def plant_detail(db: Session, plant_id: int, f: Filters) -> dict:
                              "region": plant.region, "capabilities": plant.capabilities, "status": plant.status,
                              "registered_capacity_units_per_day": plant.registered_capacity_units_per_day, "notes": plant.notes,
                              "is_demo": plant.is_demo},
-                   "dataset": dataset_summary(db, ds), "compatibility": comp, "result": me, "history": hist,
+                   "dataset": dataset_summary(db, ds), "freshness": freshness(db, ds.id, plant_id=plant_id), "compatibility": comp, "result": me, "history": hist,
                    "network_size": len(ranked),
                    "trends": trends(db, Filters(**{**f.__dict__, "plant_ids": [plant_id]}), "month")})
 
