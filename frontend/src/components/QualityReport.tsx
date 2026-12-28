@@ -16,7 +16,7 @@ export default function QualityReport({ q, compact = false }: { q: any; compact?
           <ul className="mt-4 space-y-2 text-xs">{q.score_parts.map((p: any) => <li key={p.part}><div className="flex justify-between text-muted"><span>{p.part}</span><span>{Math.round(p.score)} · {p.weight}%</span></div>
             <div className="h-1.5 rounded-full bg-card mt-1"><div className="h-full rounded-full bg-accent" style={{ width: `${p.score}%` }} /></div></li>)}</ul>
           {q.deductions?.length > 0 && <div className="mt-4 text-xs"><div className="text-muted">Points taken off</div><ul className="mt-1 space-y-1">{q.deductions.map((d: any) => <li key={d.text} className="flex justify-between gap-3 text-soft"><span>{d.text}</span><span className="text-bad whitespace-nowrap">−{d.points < 1 ? d.points.toFixed(1) : Math.round(d.points)}</span></li>)}</ul></div>}
-          <p className="text-[11px] text-dim mt-3">{fmt(q.rows)} rows · {q.plants} plants · {q.products} products · {q.date_min} → {q.date_max}</p>
+          <p className="text-xs text-dim mt-3">{fmt(q.rows)} rows · {q.plants} plants · {q.products} products · {q.date_min} → {q.date_max}</p>
         </div>
         <div className="rounded-2xl border border-line bg-card2 p-5">
           <div className="text-sm font-medium mb-3">What this data still lets you conclude</div>

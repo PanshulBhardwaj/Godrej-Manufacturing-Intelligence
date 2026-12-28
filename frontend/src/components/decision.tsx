@@ -3,8 +3,9 @@ import { AlertTriangle, CheckCircle2, CircleHelp, Clock3, Equal } from 'lucide-r
 import { dayIn } from '../prefs'
 
 /** Colour, icon and word together. One meaning for each colour in the whole app. */
-export const TONE: Record<string, { text: string; box: string; dot: string; word: 'crit' | 'warn' | 'recd' | 'info' | 'ok' | 'none' }> = {
+export const TONE: Record<string, { text: string; box: string; dot: string; word: 'crit' | 'high' | 'warn' | 'recd' | 'info' | 'ok' | 'none' }> = {
   critical: { text: 'text-bad', box: 'border-bad/45 bg-bad/10', dot: 'bg-bad', word: 'crit' }, warning: { text: 'text-warn', box: 'border-warn/40 bg-warn/10', dot: 'bg-warn', word: 'warn' },
+  high: { text: 'text-[#ffa56b]', box: 'border-[#ff8a3d]/45 bg-[#ff8a3d]/10', dot: 'bg-[#ff8a3d]', word: 'high' },
   recommendation: { text: 'text-[#bcaaff]', box: 'border-purple/45 bg-purple/10', dot: 'bg-purple', word: 'recd' }, info: { text: 'text-[#7cc4ff]', box: 'border-[#4dc3ff]/40 bg-[#4dc3ff]/10', dot: 'bg-[#4dc3ff]', word: 'info' },
   good: { text: 'text-good', box: 'border-good/40 bg-good/10', dot: 'bg-good', word: 'ok' }, none: { text: 'text-muted', box: 'border-line', dot: 'bg-white/40', word: 'none' },
 }
@@ -16,7 +17,7 @@ export function DataAge({ f, className = '', short }: { f: any; className?: stri
   return <p data-age={f.state} className={`flex items-start gap-2 text-sm ${old ? 'text-warn' : 'text-good'} ${className}`}><I size={16} className="mt-0.5 shrink-0" aria-hidden /><span>{short && f.to ? `Based on records up to ${dayIn(f.to, 'en')}, ${f.days_old} days old.` : f.text}{!short && old && f.to && ' Costs, speeds and rejects in this plan come from that time.'}</span></p>
 }
 
-const MARK: Record<string, [any, string, string]> = { verified: [CheckCircle2, 'text-good', 'Checked'], estimated: [Clock3, 'text-warn', 'Estimated'], not_verified: [CircleHelp, 'text-warn', 'Not verified'] }
+const MARK: Record<string, [any, string, string]> = { verified: [CheckCircle2, 'text-good', 'Checked'], estimated: [Clock3, 'text-warn', 'Estimated'], conditional: [Clock3, 'text-warn', 'On a condition'], not_verified: [CircleHelp, 'text-warn', 'Not verified'] }
 /** What was really checked for a plan, and what was not. */
 export function Checks({ items }: { items?: any[] }) {
   if (!items?.length) return null
@@ -31,7 +32,7 @@ export function Changes({ items }: { items?: any[] | null }) {
 }
 
 /** Exactly what approving an order does, and what it does not do. */
-export const Effect = ({ plan, title }: { plan: string; title: string }) => <div className="text-sm text-soft"><p className="text-ink">Approving this plan reserves plant capacity: {plan}.</p><p className="mt-1">It does not start production, buy material, send anything to the customer or change another system. A person still has to release the work for {title}. You can cancel the order later, and the capacity is free again.</p></div>
+export const Effect = ({ plan, title }: { plan: string; title: string }) => <div className="text-sm text-soft"><p className="text-ink">Approving this plan reserves plant capacity: {plan}.</p><p className="mt-1">It does not start production, buy material, send anything to the customer or change another system. A person still has to release the work for {title}. Where lines and materials are set up, their time and stock are set aside too. You can cancel the order later, and everything is free again.</p></div>
 
 /** The same order already waits for a decision. */
 export function Duplicate({ found, reference, setReference, separate, close, busy }: { found: any; reference: string; setReference: (v: string) => void; separate: () => void; close: () => void; busy?: boolean }) {

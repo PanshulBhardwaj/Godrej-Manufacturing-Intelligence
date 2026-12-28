@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../ctx'
-import { Btn, Card, ErrorBox, Input, Spinner } from '../components/ui'
+import { Btn, Card, ErrorBox, Input, Select, Spinner } from '../components/ui'
 import { api, day, getToken, useFetch } from '../lib'
 import AccessSettings from '../components/access'
 import { signOut, useMe } from '../components/session'
@@ -19,6 +19,16 @@ function Rules({ admin, run }: { admin: boolean; run: (f: () => Promise<any>, ok
   const I = (k: string, l: string, d: string, a: number, b: number) => <label className="block text-sm text-soft">{l}<Input type="number" min={a} max={b} className="w-24 ml-3" disabled={!admin} value={v[k]} onChange={e => setV({ ...v, [k]: e.target.value })} /><span className="block text-xs text-muted mt-1">{d}</span></label>
   return <Card title="When data can be trusted"><div className="space-y-4">{I('min_coverage', 'Least data for a score (%)', 'A plant with data for less of the scoring weight gets no score and no rank.', 50, 100)}{I('aging_after', 'Data counts as aging after (days)', 'A light notice appears.', 0, 364)}{I('stale_after', 'Data counts as stale after (days)', 'A clear warning appears at the top of every page with scores.', 1, 365)}</div>
     {admin && <div className="flex gap-2 mt-4"><Btn onClick={() => run(() => api('/api/settings/rules', { method: 'PUT', body: { min_coverage: Number(v.min_coverage) / 100, aging_after: Number(v.aging_after), stale_after: Number(v.stale_after) } }), 'Saved.')}>Save</Btn><Btn kind="ghost" onClick={() => setV({ ...r.data.defaults, min_coverage: Math.round(r.data.defaults.min_coverage * 100) })}>Reset to defaults</Btn></div>}</Card>
+}
+
+/** What an alert means for the business decides its colour, on Home and in its order. */
+function Severity({ admin, run }: { admin: boolean; run: (f: () => Promise<any>, ok: string) => void }) {
+  const r = useFetch<any>('/api/settings/severity'), [v, setV] = useState<Record<string, string> | null>(null), W: Record<string, string> = { critical: 'Critical', high: 'High', warning: 'Warning', info: 'Information' }
+  useEffect(() => { if (r.data) setV(Object.fromEntries(r.data.events.map((e: any) => [e.key, e.level]))) }, [r.data])
+  if (!v) return r.error ? <ErrorBox message={r.error} /> : null
+  return <Card title="How serious each alert is"><p className="text-sm text-soft mb-3">This sets the colour and the order of the alerts on Home. A plant figure that is only a little outside its band counts one level lower.</p>
+    <ul className="divide-y divide-line">{r.data.events.map((e: any) => <li key={e.key}><label className="py-2.5 flex items-center gap-4 text-sm text-soft"><span className="flex-1">{e.label}</span><Select disabled={!admin} value={v[e.key]} onChange={x => setV({ ...v, [e.key]: x.target.value })} className="w-36">{r.data.levels.map((l: string) => <option key={l} value={l}>{W[l]}</option>)}</Select></label></li>)}</ul>
+    {admin && <div className="flex gap-2 mt-4"><Btn onClick={() => run(() => api('/api/settings/severity', { method: 'PUT', body: { levels: v } }), 'Alert levels saved.')}>Save levels</Btn><Btn kind="ghost" onClick={() => setV(Object.fromEntries(r.data.events.map((e: any) => [e.key, e.default])))}>Reset to defaults</Btn></div>}</Card>
 }
 
 /** Days on which no plant runs. Plans and approvals leave them out of the capacity. */
@@ -61,6 +71,7 @@ export default function SettingsPage() {
           <Btn kind="ghost" onClick={() => setVals(w.data.defaults)}>Reset to defaults</Btn></div>}
       </Card>
       <Rules admin={admin} run={run} />
+      <Severity admin={admin} run={run} />
       {admin && <><Card title="Admin token">
         <p className="text-sm text-soft mb-2">{auth.data?.write_protected ? 'This server requires an admin token for uploads, imports, master-data edits and settings changes.' : 'This server has no ADMIN_TOKEN set, so write actions are open. Set ADMIN_TOKEN in the backend environment before sharing the app.'}</p>
         <div className="flex gap-2"><Input type="password" placeholder="Admin token" value={token} onChange={e => setToken(e.target.value)} /><Btn kind="ghost" onClick={() => { localStorage.setItem('gmi_admin_token', token); setMsg('Token stored in this browser.') }}>Save token</Btn></div>

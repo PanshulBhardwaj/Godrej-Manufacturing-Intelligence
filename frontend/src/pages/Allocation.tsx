@@ -1,11 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { CalendarClock, Download, Factory, Truck, Wallet } from 'lucide-react'
 import { useApp } from '../ctx'
+import { Feasible, Limits, PlanDetail } from '../components/plan'
 import { Changes, Checks, DataAge, Duplicate, Effect } from '../components/decision'
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Input, Select, Spinner, Tabs } from '../components/ui'
 import { addDays, api, day, download, fmt, inr, pct, shortPlant, useFetch } from '../lib'
 
-const LINES = [['manufacturing', 'Manufacturing', '#8b6cff'], ['quality_loss', 'Cost of rejects', '#e5527a'], ['freight', 'Freight', '#ff6a1a'], ['handling', 'Loading and unloading', '#f5b342'], ['setup', 'Set-up', '#6b6b78']] as const
+const LINES = [['manufacturing', 'Manufacturing', '#8b6cff'], ['quality_loss', 'Cost of rejects', '#e5527a'], ['freight', 'Freight', '#ff6a1a'], ['handling', 'Loading and unloading', '#f5b342'], ['setup', 'Set-up', '#6b6b78'], ['changeover', 'Changing over', '#4dc3ff'], ['overtime', 'Overtime', '#1fa463']] as const
 const TONE: Record<string, 'green' | 'amber' | 'red' | 'slate'> = { approved: 'green', proposed: 'amber', rejected: 'red', cancelled: 'slate', completed: 'green' }
 
 const Big = ({ icon: I, label, value, sub, tone = '' }: any) => <div className="flex gap-3"><span className="mt-1 h-9 w-9 rounded-full bg-white/10 grid place-items-center shrink-0"><I size={17} /></span>
@@ -40,12 +41,13 @@ export function AllocationResult({ r, children }: { r: any; children?: React.Rea
             <Big icon={CalendarClock} label="Delivered by" value={day(p.delivery_date)} sub={r.request.due_date ? `requested ${day(r.request.due_date)}` : 'no date requested'} />
             <Big icon={Factory} label="Contribution" value={p.contribution != null ? inr(p.contribution) : 'Not available'} sub={p.contribution != null ? `${pct(p.contribution_pct)} of revenue, before overheads` : 'no selling price on file'} tone={p.contribution < 0 ? 'text-bad' : ''} />
           </div>
-          <DataAge f={r.freshness} className="mt-5" />{r.status === 'feasible' && <p className="text-sm text-warn mt-2">{r.solver.text}</p>}
+          <Feasible f={r.feasibility} className="mt-5" /><DataAge f={r.freshness} className="mt-4" />{r.status === 'feasible' && <p className="text-sm text-warn mt-2">{r.solver.text}</p>}
           <ul className="mt-4 space-y-1.5 text-sm text-soft max-w-4xl">{r.reasons.map((x: string) => <li key={x}>{x}</li>)}</ul>{children}
         </section>}
 
       {r.checks && <Card title="What was checked, and what was not"><Checks items={r.checks} />{r.plan && <p className="text-xs text-muted mt-4">{r.solver?.text}</p>}</Card>}
 
+      {p && <PlanDetail rows={p.rows} />}<Limits options={r.options} />
       {r.workforce && <Card title="Labour in this order">{r.workforce.known ? <><p className="text-sm text-soft"><span className="font-display text-2xl text-ink">{inr(r.workforce.labour)}</span> of the making cost is labour, {pct(r.workforce.share, 0)}. {r.workforce.text}</p><ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted">{r.workforce.plants.map((x: any) => <li key={x.plant_id}>{shortPlant(x.plant)}: ₹{x.per_unit.toFixed(2)} a good unit</li>)}</ul></> : <p className="text-sm text-muted">{r.workforce.text}</p>}</Card>}
       {r.emissions && <Card title="CO₂ of this order">{r.emissions.known ? <><p className="text-sm text-soft"><span className="font-display text-2xl text-ink">{fmt(r.emissions.co2_kg)} kg</span> for making and delivering it. {r.emissions.lower?.text ?? 'No plant that can make it would emit clearly less.'}{r.emissions.mode === 'sustainable' && ' CO₂ counted when this plan was chosen.'}</p><p className="text-xs text-muted mt-2">{r.emissions.boundary}</p></> : <p className="text-sm text-muted">{r.emissions.why}</p>}</Card>}
       {r.options.length > 0 && <Card title="What each plant would cost for the whole order"><CostBars options={r.options} chosen={p ? p.rows.map((x: any) => x.plant_id) : []} /></Card>}
@@ -67,7 +69,7 @@ export function AllocationResult({ r, children }: { r: any; children?: React.Rea
 function NewOrder({ onSaved }: { onSaved: () => void }) {
   const { datasetId, products } = useApp()
   const opt = useFetch<any>(datasetId ? `/api/allocation/options?dataset_id=${datasetId}` : null)
-  const [f, setF] = useState({ product_id: '', quantity: '', destination_id: '', start_date: addDays(null, 1), due_date: addDays(null, 45), priority: 'normal', objective: 'landed', min_batch_units: '' })
+  const [f, setF] = useState({ product_id: '', quantity: '', destination_id: '', start_date: addDays(null, 1), due_date: addDays(null, 45), priority: 'normal', objective: 'landed', min_batch_units: '', allow_overtime: false })
   const [errs, setErrs] = useState<Record<string, string>>({})
   const [res, setRes] = useState<any>(null); const [sent, setSent] = useState<any>(null)
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [saved, setSaved] = useState<number | null>(null), [twin, setTwin] = useState<any>(null), [ref, setRef] = useState('')
@@ -83,7 +85,7 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
     if (v.due_date && v.due_date < v.start_date) e.due_date = 'Must be on or after the start date.'
     setErrs(e); setErr(''); setSaved(null); setTwin(null)
     const first = Object.keys(e)[0]; if (first) { document.getElementById('al-' + first)?.focus(); return }
-    const body = { dataset_id: datasetId, product_id: Number(v.product_id), destination_id: Number(v.destination_id), quantity: Number(v.quantity), start_date: v.start_date, due_date: v.due_date || null, priority: v.priority, objective: v.objective, min_batch_units: v.min_batch_units ? Number(v.min_batch_units) : null }
+    const body = { dataset_id: datasetId, product_id: Number(v.product_id), destination_id: Number(v.destination_id), quantity: Number(v.quantity), start_date: v.start_date, due_date: v.due_date || null, priority: v.priority, objective: v.objective, min_batch_units: v.min_batch_units ? Number(v.min_batch_units) : null, allow_overtime: v.allow_overtime }
     const id = ++live.current; setBusy(true)
     try { const r = await api('/api/allocation/evaluate', { body }); if (id === live.current) { setRes(r); setSent(body) } } catch (x: any) { if (id === live.current) { setErr(x.message); setRes(null) } } finally { if (id === live.current) setBusy(false) }
   }
@@ -103,7 +105,8 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
           <Field id="al-priority" label="Priority" help={f.priority === 'normal' ? undefined : `Keeps ${opt.data?.priorities[f.priority]} spare days before the date.`}><Select {...a('priority')} value={f.priority} onChange={e => set({ priority: e.target.value })}><option value="normal">Normal</option><option value="high">High</option><option value="critical">Critical</option></Select></Field>
           <Field id="al-objective" label="Choose the plan with"><Select {...a('objective')} value={f.objective} onChange={e => set({ objective: e.target.value })}>{Object.entries(opt.data?.objectives || { landed: 'Lowest total landed cost' }).map(([k, l]: any) => <option key={k} value={k}>{l}</option>)}</Select></Field>
           <Field id="al-min_batch_units" label="Smallest batch per plant" help="Optional"><Input {...a('min_batch_units')} type="number" min={0} value={f.min_batch_units} onChange={e => set({ min_batch_units: e.target.value })} /></Field>
-        </div>
+ </div>
+        <label className="flex items-center gap-2 text-sm text-soft mt-4 cursor-pointer w-fit"><input type="checkbox" checked={f.allow_overtime} onChange={e => set({ allow_overtime: e.target.checked })} />Overtime shifts may be used</label>
         <div className="flex flex-wrap gap-2 mt-5"><Btn type="submit" disabled={busy}>{busy ? 'Comparing plants…' : 'Compare plants'}</Btn><Btn kind="ghost" onClick={example} disabled={busy || !opt.data}>Try an example</Btn></div>
       </form>
       {err && <ErrorBox message={err} />}
@@ -114,6 +117,7 @@ function NewOrder({ onSaved }: { onSaved: () => void }) {
     </div>)
 }
 
+const DELIVERY: Record<string, 'green' | 'amber' | 'red' | 'slate' | 'navy'> = { overdue: 'red', delayed: 'red', risk: 'amber', soon: 'navy', track: 'green', unknown: 'slate' }
 function Saved() {
   const { datasetId } = useApp()
   const l = useFetch<any[]>(datasetId ? `/api/orders?dataset_id=${datasetId}` : null)
@@ -125,8 +129,8 @@ function Saved() {
   if (!l.data) return <Spinner />
   if (!l.data.length) return <Empty title="No saved orders" hint="Compare plants for an order, then save the plan." />
   return <div className="space-y-5">
-    <Card><table className="w-full"><thead><tr><th>#</th><th>Product</th><th className="text-right">Units</th><th>To</th><th>Due</th><th>Plan</th><th className="text-right">Landed cost</th><th>Status</th><th></th></tr></thead>
-      <tbody>{l.data.map(o => <tr key={o.id}><td>{o.id}</td><td>{o.product}</td><td className="text-right">{fmt(o.quantity)}</td><td>{o.destination}</td><td>{day(o.due_date)}</td><td className="text-xs text-muted">{Object.entries(o.split).map(([k, v]: any) => `${shortPlant(k)} ${fmt(v)}`).join(' + ')}</td><td className="text-right">{inr(o.landed)}</td><td><Badge tone={TONE[o.status]}>{o.status}</Badge></td>
+    <Card><table className="w-full"><thead><tr><th>#</th><th>Product</th><th className="text-right">Units</th><th>To</th><th>Due</th><th>Plan</th><th className="text-right">Landed cost</th><th>Status</th><th>Delivery</th><th></th></tr></thead>
+      <tbody>{l.data.map(o => <tr key={o.id}><td>{o.id}</td><td>{o.product}</td><td className="text-right">{fmt(o.quantity)}</td><td>{o.destination}</td><td>{day(o.due_date)}</td><td className="text-xs text-muted">{Object.entries(o.split).map(([k, v]: any) => `${shortPlant(k)} ${fmt(v)}`).join(' + ')}</td><td className="text-right">{inr(o.landed)}</td><td><Badge tone={TONE[o.status]}>{o.status}</Badge></td><td className="min-w-[13rem]">{o.delivery && <><Badge tone={DELIVERY[o.delivery.key]}>{o.delivery.label}</Badge><span className="block text-xs text-muted mt-1">{o.delivery.reason}</span></>}</td>
         <td><Btn kind="ghost" onClick={() => { setErr(''); api(`/api/orders/${o.id}`).then(setOpen).catch(e => setErr(e.message)) }}>Open</Btn></td></tr>)}</tbody></table></Card>
     {err && <ErrorBox message={err} />}
     {open && <AllocationResult key={open.id} r={open.result}>{open.status === 'proposed' && <div className="mt-5"><Changes items={open.result.changes} /></div>}{sure && <div className="mt-5 rounded-2xl border border-line bg-black/20 p-4"><Effect title={`order ${open.id}`} plan={Object.entries(open.split).map(([k, v]: any) => `${fmt(v)} units at ${shortPlant(k)}`).join(' and ')} /></div>}<div className="flex flex-wrap gap-2 mt-6">

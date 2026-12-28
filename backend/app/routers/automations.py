@@ -1,7 +1,7 @@
 """Automations, their runs, the order inbox, approvals and the morning briefing."""
 import json
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..database import get_db
 from ..models import AuditLog, Automation, AutomationRun, CustomerOrder, DatasetVersion, Decision, OrderInbox, Plant, Product
+from ..services import allocation as al
 from ..services import analytics as an
 from ..services import decisions as dc
 from ..services import automation as au
@@ -193,7 +194,7 @@ def run(key: str, b: RunIn, db: Session = Depends(get_db), actor: str = AdminDep
 
 
 HOME = {"plant_performance": ("Open plant rankings", "/rankings"), "profit_leakage": ("See where money is lost", "/profit"), "stock_watch": ("Open Inventory forecast", "/demand"), "sustainability": ("Open Sustainability", "/sustainability"), "data_quality": ("Open Import and validate data", "/data"),
-        "decision_tracking": ("Open Decisions", "/decisions"), "connections": ("Open the connection settings", "/settings"), "manpower_cost": ("Open Manpower", "/manpower"), "manpower_efficiency": ("Compare plants in Manpower", "/manpower"), "manpower_anomalies": ("Open Manpower", "/manpower"), "manpower_savings": ("Open Manpower", "/manpower"), "rc_downtime": ("Open Root Cause", "/root-cause"), "rc_unknown": ("Open Root Cause", "/root-cause"), "rc_orders": ("Open Root Cause", "/root-cause"), "rc_quality": ("Open Root Cause", "/root-cause"), "rc_cross": ("Open Root Cause", "/root-cause")}
+        "decision_tracking": ("Open Decisions", "/decisions"), "promise_check": ("Open the schedule", "/schedule"), "connections": ("Open the connection settings", "/settings"), "manpower_cost": ("Open Manpower", "/manpower"), "manpower_efficiency": ("Compare plants in Manpower", "/manpower"), "manpower_anomalies": ("Open Manpower", "/manpower"), "manpower_savings": ("Open Manpower", "/manpower"), "rc_downtime": ("Open Root Cause", "/root-cause"), "rc_unknown": ("Open Root Cause", "/root-cause"), "rc_orders": ("Open Root Cause", "/root-cause"), "rc_quality": ("Open Root Cause", "/root-cause"), "rc_cross": ("Open Root Cause", "/root-cause")}
 
 
 def _proposals(db: Session, r: AutomationRun) -> list[dict]:
@@ -467,7 +468,7 @@ def _waiting(db: Session, ds_id: int | None, people: bool = True) -> dict:
         items.append({"type": "order", "id": o.id, "status": o.status, "analysis": r.get("analysis"), "title": f"{o.quantity:,} {r.get('product', {}).get('name')} to {r.get('destination', {}).get('name')}", "action": " + ".join(f"{x['plant']} {x['units']:,}" for x in p.get("rows", [])), "value": p.get("landed"), "value_label": "delivered cost",
                       "contribution": p.get("contribution"), "due": o.due_date.isoformat() if o.due_date else None, "evidence": r.get("reasons", []), "risks": r.get("risks", []), "note": o.note, "confidence": (r.get("confidence") or {}).get("level"), "from": "Intelligent Order Processing" if o.id in inboxed else "Orders",
                       "data_type": (r.get("dataset") or {}).get("data_type"), "created_at": au.iso(o.created_at),
-                      "plan_key": r.get("plan_key"), "freshness": age, "checks": r.get("checks") or [], "changes": r.get("changes") if o.status == "proposed" else None, "delivery": p.get("delivery_date"), "start": (r.get("request") or {}).get("start_date"), "expired": bool(o.due_date and o.due_date < au.today()), "solver": r.get("solver")})
+                      "plan_key": r.get("plan_key"), "freshness": age, "checks": r.get("checks") or [], "feasibility": r.get("feasibility"), "reserves": _reserves(p), "made_by": (o.request or {}).get("made_by"), "changes": r.get("changes") if o.status == "proposed" else None, "delivery": p.get("delivery_date"), "start": (r.get("request") or {}).get("start_date"), "expired": bool(o.due_date and o.due_date < au.today()), "solver": r.get("solver")})
     for d in db.scalars(dq.order_by(Decision.expected_saving.desc().nulls_last(), Decision.id).limit(200)):
         e = d.evidence or {}
         plant = d.category == "plant_action"
@@ -490,6 +491,19 @@ def _why(db: Session, ds_id: int) -> list[dict]:
     n = dict(db.execute(select(OrderInbox.status, func.count()).where(OrderInbox.dataset_id == ds_id).group_by(OrderInbox.status)).all())
     words = {"received": "being processed", "recommended": "planned and sent here", "needs_information": "waiting for more information", "cannot_fulfil": "not possible by the requested date"}
     out.append({"name": "Intelligent Order Processing", "run_id": None, "text": "Orders so far: " + ", ".join(f"{v} {words[k]}" for k, v in n.items()) + "." if n else "No customer order has been submitted for this dataset."})
+    return out
+
+
+def _reserves(p: dict) -> list[str]:
+    """What an approval sets aside, in words: plant capacity, and line time, material and people where they are planned."""
+    out = []
+    for x in p.get("rows", []):
+        out.append(f"{x['plant']}: capacity for {x['units']:,} units, ready on {al.say_day(x['ready_date'])}")
+        if x.get("schedule"):
+            h = sum((datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])).total_seconds() for s in x["schedule"]) / 3600
+            out.append(f"{x['plant']}: {h:,.1f} line hours on {', '.join(sorted({s['line'] for s in x['schedule']}))}")
+        if x.get("materials"):
+            out.append(f"{x['plant']}: material by recipe {x['recipe']['version']}, " + ", ".join(f"{m['needed']:,.0f} {m['unit']} {m['material']}" for m in x["materials"][:4]) + (f" and {len(x['materials']) - 4} more" if len(x["materials"]) > 4 else ""))
     return out
 
 

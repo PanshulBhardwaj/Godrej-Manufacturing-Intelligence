@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Award, BarChart3, Boxes, Building2, Coins, Factory, FileSpreadsheet, FlaskConical, HelpCircle, Leaf, ListOrdered, Bot, Hand, PackageSearch, PowerOff, Scale, Settings, ShieldQuestion, ShoppingCart, Target, TrendingUp, Truck, Users, Wrench, ClipboardCheck, SearchCheck, TriangleAlert, Pin, PinOff, Search } from 'lucide-react'
+import { Award, BadgeCheck, CalendarRange, CloudLightning, ListChecks, BarChart3, Boxes, Building2, Coins, Factory, FileSpreadsheet, FlaskConical, HelpCircle, Leaf, ListOrdered, Bot, Hand, PackageSearch, PowerOff, Scale, Settings, ShieldQuestion, ShoppingCart, Target, TrendingUp, Truck, Users, Wrench, ClipboardCheck, SearchCheck, TriangleAlert, Pin, PinOff, Search } from 'lucide-react'
 import { useMe } from '../components/session'
 import { APPS, usePins } from '../components/tools'
 import { Input } from '../components/ui'
 import { PLACES, useWords } from '../prefs'
 
-const I: Record<string, any> = { '/rankings': ListOrdered, '/plants': TrendingUp, '/products': Boxes, '/root-cause': Wrench, '/demand': PackageSearch, '/manpower': Users, '/sustainability': Leaf, '/profit': Coins, '/overview': BarChart3, '/choose': Target, '/problems': TriangleAlert, '/allocation': Truck, '/selection': Award, '/optimization': PowerOff, '/maximise': Building2, '/investments': ShoppingCart, '/approvals': Hand, '/investigations': SearchCheck, '/decisions': ClipboardCheck, '/automations': Bot, '/data': FileSpreadsheet, '/master': Factory, '/logistics': Scale, '/backtest': FlaskConical, '/robustness': ShieldQuestion, '/guide': HelpCircle, '/settings': Settings }
+const I: Record<string, any> = { '/rankings': ListOrdered, '/plants': TrendingUp, '/products': Boxes, '/root-cause': Wrench, '/demand': PackageSearch, '/manpower': Users, '/sustainability': Leaf, '/profit': Coins, '/overview': BarChart3, '/choose': Target, '/problems': TriangleAlert, '/allocation': Truck, '/selection': Award, '/optimization': PowerOff, '/maximise': Building2, '/investments': ShoppingCart, '/approvals': Hand, '/investigations': SearchCheck, '/decisions': ClipboardCheck, '/automations': Bot, '/data': FileSpreadsheet, '/master': Factory, '/logistics': Scale, '/backtest': FlaskConical, '/robustness': ShieldQuestion, '/guide': HelpCircle, '/settings': Settings, '/schedule': CalendarRange, '/setup': ListChecks, '/evidence': BadgeCheck, '/what-if': CloudLightning }
 
 /** Every tool of the app by its one name, in four sections. The main twelve can be pinned to Home from here. */
 export default function More() {

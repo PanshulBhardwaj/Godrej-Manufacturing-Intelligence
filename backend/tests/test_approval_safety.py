@@ -337,7 +337,7 @@ def test_the_upgrade_only_adds_two_tables_and_can_be_undone(tmp_path):
     shape = lambda: (lambda i: {t: [c["name"] for c in i.get_columns(t)] for t in i.get_table_names()})(sa.inspect(sa.create_engine(url)))
     assert go("upgrade", "0007") == 0
     before = shape()
-    assert go("upgrade", "head") == 0
+    assert go("upgrade", "0008") == 0
     after = shape()
     assert set(after) - set(before) == {"order_approvals", "capacity_locks"} and all(after[t] == before[t] for t in before)
     assert go("downgrade", "0007") == 0 and shape() == before

@@ -171,7 +171,7 @@ function NewRun() {
           <div className="flex flex-wrap gap-2">{Object.entries(cfg.data?.objectives || {}).map(([k, label]: any) => (
             <label key={k} className={`cursor-pointer rounded-2xl border px-4 py-2.5 transition-colors duration-150 ${f.objective === k ? 'border-accent bg-accent/10' : 'border-line hover:border-accent/40'}`}>
               <input type="radio" name="obj" className="sr-only" checked={f.objective === k} onChange={() => set({ objective: k })} />
-              <div className="text-sm text-ink font-medium">{label.split(' (')[0]}</div><div className="text-[11px] text-muted">{OBJ_HINT[k]}</div></label>))}</div></fieldset>
+              <div className="text-sm text-ink font-medium">{label.split(' (')[0]}</div><div className="text-xs text-muted">{OBJ_HINT[k]}</div></label>))}</div></fieldset>
       </form>
       {srv && <ErrorBox message={srv} />}
       {busy ? <Spinner label="Solving the allocation…" /> : res ? <Results res={res} onUseDate={dt => { set({ deadline: dt }); run({ deadline: dt }) }} /> :

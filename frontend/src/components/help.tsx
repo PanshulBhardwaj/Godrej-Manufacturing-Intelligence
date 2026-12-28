@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ChevronDown, HelpCircle, X } from 'lucide-react'
 import { WORDS, helpFor } from '../help'
+import { useWords } from '../prefs'
 import { useMe } from './session'
 
 const read = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
@@ -30,13 +31,10 @@ export function PageHelp() {
       <div><h2 className="font-medium text-ink">Words on this page</h2><dl className="mt-2 space-y-2">{h.words.map(k => <div key={k}><dt className="text-ink inline">{WORDS[k][0]}: </dt><dd className="text-muted inline">{WORDS[k][1]}</dd></div>)}</dl><Link to="/guide" className="inline-block mt-3 text-accent underline">All words and the guide</Link></div></div>}</section>
 }
 
-/** Once, for somebody who opens the app for the first time. */
+/** One line for somebody who opens the app for the first time. Closing it, or opening the guide, ends it for good in this browser. */
 export function Welcome() {
-  const me = useMe(), [seen, setSeen] = useState(() => read('gmi_welcome') === 'done')
+  const { t } = useWords(), [seen, setSeen] = useState(() => read('gmi_welcome') === 'done')
   if (seen) return null
   const done = () => { write('gmi_welcome', 'done'); setSeen(true) }
-  const go = ([['/rankings', 'See which plant does best', 'Click a score to see what it is made of'], ['/ask', 'Ask a question', 'In your own words, answered from the records'], ['/automations?tab=all', 'Let the app look for problems', 'Press Run now and you are taken to the result']] as const).filter(([to]) => me.pages.some(p => to.startsWith(p)))
-  return <section aria-label="Welcome" className="rounded-3xl border border-purple/50 bg-purple/[.08] p-6 mb-5"><div className="flex items-start gap-4"><div className="flex-1"><h2 className="font-display text-[1.7rem] leading-tight text-ink">Welcome{me.controlled ? `, ${me.name}` : ''}. New here?</h2><p className="text-sm text-soft mt-1 max-w-2xl">This app reads the records of your plants, shows what is going on, and suggests what to do. It never acts by itself: a person decides. Three good places to start:</p></div><button type="button" aria-label="Close the welcome" onClick={done} className="p-1 text-muted hover:text-ink cursor-pointer"><X size={18} /></button></div>
-    <ul className="grid sm:grid-cols-3 gap-3 mt-4">{go.map(([to, t, d]) => <li key={to}><Link to={to} onClick={done} className="block h-full rounded-2xl border border-line bg-black/30 hover:border-white/40 p-4"><span className="block text-sm font-medium text-ink">{t}</span><span className="block text-xs text-muted mt-1">{d}</span></Link></li>)}</ul>
-    <div className="mt-4 flex flex-wrap gap-4 text-sm"><Link to="/guide" onClick={done} className="text-accent underline">Open the guide</Link><button type="button" onClick={done} className="text-muted underline cursor-pointer">I know my way around</button></div></section>
+  return <section aria-label={t('new_q')} className="glass rounded-full pl-5 pr-2 py-1.5 flex items-center gap-3 text-sm"><p className="flex-1 min-w-0 text-soft"><span className="text-ink">{t('new_q')}</span> <span className="max-sm:hidden">{t('new_t')}</span></p><Link to="/guide" onClick={done} className="text-accent underline underline-offset-4 py-1.5 whitespace-nowrap">{t('new_o')}</Link><button type="button" aria-label={t('new_x')} onClick={done} className="h-9 w-9 grid place-items-center text-muted hover:text-ink cursor-pointer"><X size={17} aria-hidden /></button></section>
 }

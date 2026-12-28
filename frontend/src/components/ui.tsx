@@ -63,7 +63,7 @@ export function Field({ id, label, help, error, children }: { id: string; label:
   return (
     <div>
       <label htmlFor={id} className="block text-xs text-muted mb-1.5">{label}</label>{children}
-      {error ? <p id={`${id}-err`} className="text-xs text-bad mt-1 flex items-center gap-1"><AlertCircle size={12} />{error}</p> : help && <p id={`${id}-help`} className="text-[11px] text-dim mt-1">{help}</p>}
+      {error ? <p id={`${id}-err`} className="text-xs text-bad mt-1 flex items-center gap-1"><AlertCircle size={12} />{error}</p> : help && <p id={`${id}-help`} className="text-xs text-dim mt-1">{help}</p>}
     </div>)
 }
 

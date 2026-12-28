@@ -46,7 +46,7 @@ function Results({ res }: { res: any }) {
       {err && <ErrorBox message={err} />}
       {top ? (
         <div className="bg-accent/10 border border-accent/30 rounded-xl p-4 flex flex-wrap gap-x-8 gap-y-2 items-center">
-          <div className="flex items-center gap-2"><Trophy size={20} className="text-accent" /><div><div className="text-xs text-muted">Recommended plant</div><div className="text-lg font-semibold text-ink">{top.plant}</div></div></div>
+          <div className="flex items-center gap-2"><Trophy size={20} className="text-accent underline underline-offset-4" /><div><div className="text-xs text-muted">Recommended plant</div><div className="text-lg font-semibold text-ink">{top.plant}</div></div></div>
           <div><div className="text-xs text-muted">Suitability</div><div className="font-semibold">{top.suitability.score?.toFixed(1)} / 100</div></div>
           <div><div className="text-xs text-muted">Estimated cost</div><div className="font-semibold">{top.est_total_cost != null ? inr(top.est_total_cost) : 'n/a'}{top.est_unit_cost != null && <span className="text-muted font-normal"> (₹{top.est_unit_cost.toFixed(2)}/unit)</span>}</div></div>
           <div><div className="text-xs text-muted">Expected completion</div><div className="font-semibold">{top.expected_completion ?? 'n/a'}{top.working_days_needed ? <span className="text-muted font-normal"> ({top.working_days_needed} working days)</span> : null}</div></div>

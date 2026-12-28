@@ -13,7 +13,7 @@ from sqlalchemy import select, func
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
 from .models import Dataset
-from .routers import access, analytics, ops, rootcause, system, automations, data, enterprise, exports, insights, master, optimize as optimize_router, recommend
+from .routers import access, analytics, ops, resources, rootcause, system, automations, data, enterprise, evidence, exports, insights, master, optimize as optimize_router, recommend
 from .routers.common import AdminDep, guard
 from .services import access as access_rules
 from . import warm
@@ -87,7 +87,7 @@ async def unhandled(_: Request, e: Exception):
     return JSONResponse(status_code=500, content={"error": {"code": "internal_error", "message": "Something went wrong on the server. See the server log.", "details": None}})
 
 
-for r in (analytics.router, master.router, data.router, exports.router, recommend.router, optimize_router.router, insights.router, enterprise.router, automations.router, access.router, ops.router, rootcause.router, system.router):
+for r in (analytics.router, master.router, data.router, exports.router, recommend.router, optimize_router.router, insights.router, enterprise.router, automations.router, access.router, ops.router, rootcause.router, resources.router, evidence.router, system.router):
     app.include_router(r)
 
 

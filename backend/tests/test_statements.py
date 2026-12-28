@@ -229,7 +229,7 @@ def test_the_first_page_has_at_most_five_real_figures_with_a_period_and_a_way_fu
     now = df[(df.date > "2026-09-02") & df.planned_qty.notna() & df.produced_qty.notna()]
     assert k["output"]["raw"] == pytest.approx(now.produced_qty.sum() / now.planned_qty.sum() * 100)
     assert "3 September 2026 to 30 September 2026" == k["output"]["text"] and k["output"]["change"]
-    assert 3 <= len(h["attention"]) <= 5 and all(a["what"] and a["where"] and a["why"] and a["action"] and a["to"] and a["tone"] in ("critical", "warning", "recommendation") for a in h["attention"])
+    assert 3 <= len(h["attention"]) <= 5 and all(a["what"] and a["where"] and a["why"] and a["action"] and a["to"] and a["tone"] in ("critical", "high", "warning", "info") for a in h["attention"])
     assert k["approvals"]["raw"] == client.get("/api/approvals/count", params={"dataset_id": ref["ds"]}).json()["count"]
 
 

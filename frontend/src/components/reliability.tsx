@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Clock } from 'lucide-react'
 import { pct } from '../lib'
 import { useApp } from '../ctx'
+import { dayIn, useWords } from '../prefs'
 import { useMe } from './session'
 import { Badge, Card, ScoreCell } from './ui'
 
@@ -15,6 +16,14 @@ export function Freshness({ f, children }: { f: any; children?: ReactNode }) {
   return <section role="status" aria-label="Age of the data" data-freshness={f.state} className={`mb-5 rounded-2xl border px-4 sm:px-5 py-3 sm:py-4 flex flex-wrap sm:flex-nowrap items-start gap-3 ${bad ? 'border-warn/60 bg-warn/15' : 'border-warn/30 bg-warn/[.07]'}`}><I size={20} className="text-warn shrink-0 mt-0.5" />
     <div className="flex-1 basis-[70%] min-w-0"><p className="font-medium text-warn">{f.title}</p><p className="text-sm text-soft mt-0.5">{f.text}</p>{children}</div>
     {bad && may && <Link to="/data" className="shrink-0 text-sm px-4 py-2 rounded-full font-medium bg-white text-black">Import data</Link>}</section>
+}
+/** One line at the top of every page: whose records these are, and how old. It is read before any figure below it. */
+export function DataLine({ className = '' }: { className?: string }) {
+  const { dataset: d } = useApp(), { lang, t } = useWords()
+  if (!d) return null
+  const f = d.freshness, demo = d.data_type !== 'actual', old = f?.days_old
+  const x = [demo && t('practice'), !f ? null : f.to ? t('upto', { d: dayIn(f.to, lang) }) : t('no_rec'), f?.to && (old > 1 ? t('age_n', { n: old }) : t(old === 1 ? 'age_1' : 'age_0'))].filter(Boolean)
+  return <p data-line className={`text-center text-sm ${demo || f?.warn ? 'text-warn' : 'text-soft'} ${className}`}>{x.join(' · ')}</p>
 }
 /** For pages about a dataset as a whole. */
 export const DatasetFreshness = () => <Freshness f={useApp().dataset?.freshness} />

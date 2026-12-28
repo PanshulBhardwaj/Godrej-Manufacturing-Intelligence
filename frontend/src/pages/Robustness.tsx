@@ -16,7 +16,7 @@ function Result({ r }: { r: any }) {
         <div className="space-y-4">{r.items.map((it: any) => <div key={it.name}>
           <div className="flex justify-between text-sm mb-1.5"><span className="font-medium">{it.base_rank ? `${it.base_rank}. ` : ''}{it.name}</span><span className="text-muted text-xs">score {fmtScore(it.base_score)} · average rank {it.mean_rank?.toFixed(2) ?? '–'} · first in {(it.p_top * 100).toFixed(0)}%</span></div>
           <div className="flex h-7 rounded-full overflow-hidden bg-card2 border border-line" role="img" aria-label={`${it.name}: ` + it.p_rank.map((p: number, i: number) => `rank ${i + 1}: ${(p * 100).toFixed(0)}%`).join(', ')}>
-            {it.p_rank.map((p: number, i: number) => p > 0 && <div key={i} style={{ width: `${p * 100}%`, background: rankColors[i % rankColors.length] }} className="grid place-items-center text-[11px] font-semibold text-black overflow-hidden">{p >= 0.08 ? `#${i + 1} ${(p * 100).toFixed(0)}%` : ''}</div>)}</div></div>)}</div>
+            {it.p_rank.map((p: number, i: number) => p > 0 && <div key={i} style={{ width: `${p * 100}%`, background: rankColors[i % rankColors.length] }} className="grid place-items-center text-xs font-semibold text-black overflow-hidden">{p >= 0.08 ? `#${i + 1} ${(p * 100).toFixed(0)}%` : ''}</div>)}</div></div>)}</div>
       </Card>
       <div className="grid xl:grid-cols-2 gap-5">
         <Card title="How far one weight must move before the leader changes">

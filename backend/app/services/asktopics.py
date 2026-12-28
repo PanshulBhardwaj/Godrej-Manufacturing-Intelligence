@@ -11,7 +11,7 @@ from sqlalchemy import exists, select
 
 from ..models import EnvironmentRecord, PurchaseRecord, SalesRecord, StockRecord, WorkforceRecord
 from . import assistant as A
-from . import askcauses, demand, green, manpower, whyscore
+from . import askcauses, askplan, demand, green, manpower, whyscore
 from .allocation import inr
 from .toolbox import TOOLS, Fact, Tool
 
@@ -25,6 +25,8 @@ pc = lambda v, n=0: "–" if v is None else f"{v * 100:.{n}f}%"
 
 def find(db, ds_id: int, low: str) -> str | None:
     """The topic of a question, if its data is loaded for this dataset."""
+    if own := askplan.find(db, ds_id, low):
+        return own
     k = next((k for k, rx in ASKS.items() if re.search(rx, low)), None)
     return k if k and db.scalar(select(exists().where(MODEL[k].dataset_id == ds_id))) else None
 
@@ -212,7 +214,7 @@ def _names(x: list[str]) -> str:
     return x[0] if len(x) == 1 else ", ".join(x[:-1]) + " and " + x[-1]
 
 
-RUN = {"root_cause": (askcauses.topic, askcauses.say, "root_cause", "Root cause intelligence", "Adding up reasons and grading the evidence", "Stoppage, order and inspection records", "Why machines stop, orders are late and units are rejected: recorded reasons, unexplained share, repeated failures, links, cost and what to investigate first."),
+RUN = {**askplan.RUN, "root_cause": (askcauses.topic, askcauses.say, "root_cause", "Root cause intelligence", "Adding up reasons and grading the evidence", "Stoppage, order and inspection records", "Why machines stop, orders are late and units are rejected: recorded reasons, unexplained share, repeated failures, links, cost and what to investigate first."),
        "score_why": (whyscore.topic, whyscore.say, "explain_score", "Score explanation", "Splitting the score into its measures and records", "Production records", "Why one plant's delivery, quality, operational, production, cost or capacity score is what it is."),
        "manpower": (_people, people_say, "manpower", "Manpower intelligence", "Adding up manpower cost", "Manpower records", "Employer manpower cost per state, plant and department, permanent and contract, overtime, productivity."),
        "demand": (lambda db, e, r: demand.demand(db, e["dataset_id"]), demand_say, "demand_forecast", "Demand forecasting", "Testing forecasts on past weeks", "Sales records", "Forecast units for the next 13 weeks per product, with the tested error."),

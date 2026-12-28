@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, network, test } from './base'
 
-const PAGES = ['/home', '/choose', '/my-plants', '/my-plants/1', '/problems', '/problems/1/delivery', '/approvals', '/ask', '/add', '/more', '/automations', '/automations?tab=all', '/rankings?details', '/overview', '/plants', '/products?details', '/root-cause?details', '/demand?details', '/profit?details', '/manpower?details', '/sustainability', '/allocation', '/selection', '/optimization', '/maximise', '/investments', '/decisions', '/investigations', '/data', '/master', '/logistics', '/backtest', '/robustness', '/settings', '/guide']
+const PAGES = ['/schedule', '/schedule?tab=problems', '/schedule?tab=materials', '/setup', '/setup?list=shifts', '/setup?tab=rules', '/setup?tab=history', '/evidence', '/evidence?tab=savings', '/what-if', '/home', '/choose', '/my-plants', '/my-plants/1', '/problems', '/problems/1/delivery', '/approvals', '/ask', '/add', '/more', '/automations', '/automations?tab=all', '/rankings?details', '/overview', '/plants', '/products?details', '/root-cause?details', '/demand?details', '/profit?details', '/manpower?details', '/sustainability', '/allocation', '/selection', '/optimization', '/maximise', '/investments', '/decisions', '/investigations', '/data', '/master', '/logistics', '/backtest', '/robustness', '/settings', '/guide']
 
 for (const view of ['simple', 'full']) test(`every page opens, fits the screen and passes the automatic accessibility rules (${view} view)`, async ({ page, request }) => {
   test.setTimeout(300_000)

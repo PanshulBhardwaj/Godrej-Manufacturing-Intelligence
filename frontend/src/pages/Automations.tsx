@@ -6,6 +6,7 @@ import { Btn, Card, Empty, ErrorBox, Select, Spinner, Stat, Tabs } from '../comp
 import { RunBadge, active, byWhom } from '../components/automation'
 import { RunButton, runPath, useStart } from '../components/runs'
 import { api, inr, took, usePoll, when } from '../lib'
+import Briefing from '../components/Briefing'
 import CheckAll from './CheckAll'
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -53,8 +54,8 @@ function History({ items }: { items: any[] }) {
 }
 
 function Activity({ d }: { d: any }) {
-  const s = useStart(), next = d.items.filter((a: any) => a.enabled && a.next_run_at).sort((a: any, b: any) => a.next_run_at.localeCompare(b.next_run_at))
-  return <div className="space-y-5">{s.err && <ErrorBox message={s.err} />}
+  const me = useMe(), s = useStart(), next = d.items.filter((a: any) => a.enabled && a.next_run_at).sort((a: any, b: any) => a.next_run_at.localeCompare(b.next_run_at))
+  return <div className="space-y-5">{me.pages.includes('/approvals') && <Briefing />}{s.err && <ErrorBox message={s.err} />}
     <Card title="Running now">{d.active.length ? <ul className="divide-y divide-line">{d.active.map((r: any) => <li key={r.id} className="py-3 flex items-center gap-3 flex-wrap text-sm"><span className="flex-1 min-w-[14rem]"><Link className="text-ink hover:underline" to={runPath(r.id)}>{r.name}</Link><span className="block text-xs text-muted">{r.now.join(' and ') || 'Waiting to start'}. {r.done} of {r.steps} steps done.</span></span><RunBadge s={r.status} /><Link className="text-accent underline" to={runPath(r.id)}>See progress</Link></li>)}</ul> : <p className="text-sm text-muted">Nothing is running. Start one under All automations; you are taken straight to its result.</p>}</Card>
     {d.failed.length > 0 && <Card title="Failed, and not repaired yet"><ul className="divide-y divide-line">{d.failed.map((r: any) => <li key={r.id} className="py-3 flex items-start gap-3 flex-wrap text-sm"><span className="flex-1 min-w-[14rem]"><Link className="text-ink hover:underline" to={runPath(r.id)}>{r.name}</Link> <span className="text-xs text-muted">{when(r.finished_at)}, {r.dataset}</span><span className="block text-bad text-xs mt-1">{r.error}</span><span className="block text-soft mt-1">{r.help}</span></span>{r.again ? <RunButton k={r.automation} s={s} label="Run again" kind="ghost" /> : <Link className="text-sm px-4 py-2 rounded-full font-medium bg-card2 border border-line" to="/automations/order_processing">Open the order inbox</Link>}</li>)}</ul></Card>}
     <div className="grid gap-5 xl:grid-cols-2"><Card title="Waiting for your decision" action={d.stats.approvals > 0 && <Link className="text-sm text-accent underline" to="/approvals">Open all {d.stats.approvals}</Link>}>{d.waiting.length ? <ul className="divide-y divide-line">{d.waiting.slice(0, 5).map((i: any) => <li key={i.type + i.id} className="py-3 text-sm flex items-center gap-3"><span className="flex-1"><Link className="text-ink hover:underline" to={`/approvals?focus=${i.type}${i.id}`}>{i.title}</Link><span className="block text-xs text-muted">{i.from}{i.value != null && `, ${inr(i.value)} ${i.value_label}`}</span></span></li>)}</ul> : <p className="text-sm text-muted">Nothing needs a decision for this dataset.</p>}</Card>

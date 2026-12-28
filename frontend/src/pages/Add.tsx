@@ -16,5 +16,5 @@ const KINDS: [string, any, string, string, string, string][] = [
 export default function Add() {
   const { lang, t } = useWords(), hi = lang === 'hi'
   return <div className="max-w-5xl mx-auto"><h1 className="font-display text-[2.2rem] md:text-[3rem] leading-tight text-ink">{t('add_t')}</h1><p className="text-lg text-soft mt-2 mb-6">{t('add_s')} {t('en_only')}</p>
-    <ul className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{KINDS.map(([to, I, a, b, c, d]) => <li key={to}><Link to={to} className="press glass rounded-[1.5rem] p-6 block h-full"><I size={30} className="text-accent" aria-hidden /><span className="block font-display text-[1.5rem] text-ink mt-4">{hi ? b : a}</span><span className="block text-soft mt-1">{hi ? d : c}</span></Link></li>)}</ul></div>
+    <ul className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">{KINDS.map(([to, I, a, b, c, d]) => <li key={to}><Link to={to} className="press glass rounded-[1.5rem] p-6 block h-full"><I size={30} className="text-accent underline underline-offset-4" aria-hidden /><span className="block font-display text-[1.5rem] text-ink mt-4">{hi ? b : a}</span><span className="block text-soft mt-1">{hi ? d : c}</span></Link></li>)}</ul></div>
 }

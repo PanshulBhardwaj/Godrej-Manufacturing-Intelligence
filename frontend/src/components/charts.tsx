@@ -1,5 +1,5 @@
-import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { day, fmt } from '../lib'
+import { Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { day, fmt, inr, monthLabel } from '../lib'
 
 const short = (v: number) => Math.abs(v) >= 1e6 ? `${fmt(v / 1e6, 1)}M` : Math.abs(v) >= 1e3 ? `${fmt(v / 1e3, 0)}k` : fmt(v, v % 1 ? 2 : 0)
 
@@ -45,4 +45,10 @@ export function MultiLine({ rows, names, show, zero }: { rows: any[]; names: str
 export function Split({ parts, show }: { parts: { name: string; v: number }[]; show: (v: number) => string }) {
   const p = parts.filter(x => x.v > 0), sum = p.reduce((a, x) => a + x.v, 0) || 1
   return <div><div className="flex h-4 gap-0.5 rounded-md overflow-hidden" aria-hidden>{p.map((x, i) => <span key={x.name} style={{ width: `${x.v / sum * 100}%`, background: LINES[i % LINES.length] }} />)}</div><ul className="mt-3 text-sm">{p.map((x, i) => <li key={x.name} className="flex items-center gap-2 py-1.5 border-b border-line last:border-0"><i className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ background: LINES[i % LINES.length] }} /><span className="flex-1 text-soft">{x.name}</span><span>{show(x.v)}</span><span className="w-12 text-right text-muted">{(x.v / sum * 100).toFixed(0)}%</span></li>)}</ul></div>
+}
+
+/** Money per month, above or below zero. */
+export function MonthBars({ rows, label }: { rows: { month: string; saving: number }[]; label: string }) {
+  return <div className="h-60" role="img" aria-label={`${label}, by month: ${rows.map(m => `${monthLabel(m.month + '-01')} ${inr(m.saving)}`).join(', ')}`}><ResponsiveContainer><ComposedChart data={rows}><CartesianGrid stroke="#222228" vertical={false} /><XAxis dataKey="month" tickFormatter={(m: string) => monthLabel(m + '-01')} /><YAxis width={72} axisLine={false} tickLine={false} tickFormatter={inr} /><ReferenceLine y={0} stroke="rgba(255,255,255,.4)" />
+    <Tooltip labelFormatter={(m: any) => monthLabel(m + '-01')} formatter={(v: any) => [inr(v), label]} /><Bar dataKey="saving" fill="#8b6cff" radius={4} maxBarSize={48} isAnimationActive={false} /></ComposedChart></ResponsiveContainer></div>
 }

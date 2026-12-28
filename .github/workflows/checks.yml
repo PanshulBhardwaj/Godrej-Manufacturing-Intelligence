@@ -33,6 +33,12 @@ jobs:
       - run: pip install -r requirements.lock pytest ruff scipy
       - run: ruff check app tests
       - run: python -m pytest -q
+      - name: Pilot rehearsal with restart, backup and restore
+        if: matrix.db == 'postgresql'
+        env: { PGPASSWORD: only-for-this-test }
+        run: |
+          createdb -h localhost -U test one && createdb -h localhost -U test two
+          python scripts/pilot_check.py postgresql+psycopg2://test:only-for-this-test@localhost:5432/one postgresql+psycopg2://test:only-for-this-test@localhost:5432/two
   screens:
     name: Screens
     runs-on: ubuntu-latest
@@ -53,3 +59,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: browser-tests, path: frontend/playwright-report }
+  pilot:
+    name: Container, pilot start, backup and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Throwaway secrets
+        run: printf 'POSTGRES_PASSWORD=%s\nFIRST_ADMIN_NAME=CI Admin\nFIRST_ADMIN_PASSWORD=%s7a\nENVIRONMENT=pilot\n' "$(openssl rand -hex 12)" "$(openssl rand -hex 12)" > .env
+      - run: docker compose up -d --build --wait --wait-timeout 300 db app
+      - name: Ready, closed to strangers, and still ready after a restart
+        run: |
+          curl -fsS localhost:8080/api/health/ready
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/datasets)" = 401
+          docker compose restart app && docker compose up -d --wait --wait-timeout 120 app
+          curl -fsS localhost:8080/api/health/ready
+          docker compose exec -T db psql -U godrej -d godrej_mi -tAc 'select count(*) from datasets' | grep -qx 0
+      - if: failure()
+        run: docker compose logs --tail 80 app
+      - run: docker compose down -v

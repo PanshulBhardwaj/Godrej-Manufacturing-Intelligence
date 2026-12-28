@@ -31,8 +31,8 @@ SAY = {
     "cost": ("Operating cost is {n}% above the usual level", "चलाने का खर्च सामान्य स्तर से {n}% ज़्यादा है"), "cost_low": ("Operating cost is {n}% below the usual level", "चलाने का खर्च सामान्य स्तर से {n}% कम है"), "cost_ok": ("Operating cost is at the usual level", "चलाने का खर्च सामान्य स्तर पर है"),
     "output": ("Makes {n} of every 100 planned units", "योजना के हर 100 में से {n} नग बनते हैं"),
     "others": ("Other plants: {n}", "दूसरे प्लांट: {n}"),
-    "t_delivery": ("Orders are late", "ऑर्डर देर से जा रहे हैं"), "t_quality": ("Too many rejects", "रिजेक्ट ज़्यादा हैं"), "t_machines": ("Machines stop too often", "मशीनें ज़्यादा बंद रहती हैं"),
-    "t_cost": ("Costs are too high", "खर्च ज़्यादा है"), "t_output": ("Makes less than planned", "योजना से कम उत्पादन"),
+    "t_delivery": ("Late deliveries", "ऑर्डर देर से जा रहे हैं"), "t_quality": ("High rejection rate", "रिजेक्ट ज़्यादा हैं"), "t_quality_other": ("Rejection rate above other plants", "दूसरे प्लांट से ज़्यादा रिजेक्ट"), "t_machines": ("Frequent machine downtime", "मशीनें ज़्यादा बंद रहती हैं"),
+    "t_cost": ("Operating cost {n}% above benchmark", "खर्च सामान्य स्तर से {n}% ज़्यादा"), "t_output": ("Production below plan", "योजना से कम उत्पादन"),
     "p_good": ("Everything is fine", "सब ठीक है"), "p_none": ("Not enough records", "रिकॉर्ड काफ़ी नहीं हैं"),
     "h_all_good": ("All plants are doing fine", "सभी प्लांट ठीक चल रहे हैं"), "h_one": ("1 plant needs help", "1 प्लांट को मदद चाहिए"), "h_many": ("{n} plants need help", "{n} प्लांट को मदद चाहिए"),
     "h_watch": ("No plant needs help. {n} to keep an eye on", "किसी प्लांट को तुरंत मदद नहीं चाहिए। {n} पर नज़र रखें"), "h_none": ("Add your records to begin", "शुरू करने के लिए रिकॉर्ड जोड़ें"),
@@ -92,6 +92,14 @@ def _raw(area: str, k: dict) -> tuple[float, float] | None:
 PER = {"delivery": 100, "quality": 1000, "machines": 100, "output": 100, "cost": 100}
 
 
+
+def title(area: str, value: float, others: float | None, lang: str) -> str:
+    """Names the problem and what it is measured against. The benchmark for cost is the usual cost of the same products."""
+    if area == "quality" and others is not None and value > others:
+        return say("t_quality_other", lang)
+    return say("t_" + area, lang, n=max(1, round(value - 100)) if area == "cost" else "")
+
+
 def _cost(index: float, lang: str) -> str:
     """The cost index compares with the usual cost of the same products (= 100). It is a percentage, never an amount of money."""
     d = round(index - 100)
@@ -120,7 +128,7 @@ def _areas(p: dict, all_: list[dict], lang: str) -> list[dict]:
         rest = [x for q in all_ if q["plant_id"] != p["plant_id"] and (x := _raw(a, q["kpis"]))] if a in ("delivery", "quality", "machines") else []
         o = sum(x[0] for x in rest) / sum(x[1] for x in rest) * PER[a] if rest else None
         out.append({"area": a, "light": colour, "value": v, "per": PER[a], "others": o, "text": _cost(v, lang) if a == "cost" else say(a, lang, n=_n(v, a in ("delivery", "machines") and v < 5)),
-                    "others_text": say("others", lang, n=_n(o)) if o is not None else None, "title": say("t_" + a, lang), "lost": (100 - c["score"]) * (c.get("weight_normalised") or 0)})
+                    "others_text": say("others", lang, n=_n(o)) if o is not None else None, "title": title(a, v, o, lang), "lost": (100 - c["score"]) * (c.get("weight_normalised") or 0)})
     return out
 
 

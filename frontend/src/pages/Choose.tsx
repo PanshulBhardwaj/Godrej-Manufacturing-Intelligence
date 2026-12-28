@@ -4,6 +4,7 @@ import { Check, ChevronDown, Factory, Loader2, MapPin, TriangleAlert, Truck } fr
 import { useApp } from '../ctx'
 import { useMe } from '../components/session'
 import { Listen } from '../components/simple'
+import { Feasible } from '../components/plan'
 import { Checks, DataAge, Duplicate } from '../components/decision'
 import { ErrorBox, Input } from '../components/ui'
 import { dayIn, usePrefs, useWords, Word } from '../prefs'
@@ -42,7 +43,7 @@ function Answer({ r, goal, t, lang, children }: { r: any; goal: string; t: any; 
     {!one && <ul className="mt-3 text-lg text-soft">{p.rows.map((x: any) => <li key={x.plant_id}>{s(x.plant)}: {fmt(x.units)}</li>)}</ul>}
     {one && <Way from={s(w.plant)} to={r.destination.name} km={Math.round(o.distance_km)} days={w.transit_days} t={t} />}
     <dl className="grid grid-cols-2 gap-4 mt-7"><div><dt className="text-muted">{t('c_cost')}</dt><dd className="font-display text-[1.7rem] text-ink">{inr(p.landed)}</dd></div><div><dt className="text-muted">{t('c_there')}</dt><dd className="font-display text-[1.7rem] text-ink">{new Date(p.delivery_date + 'T00:00:00').toLocaleDateString(lang === 'hi' ? 'hi-IN' : 'en-GB', { day: 'numeric', month: 'long' })}</dd></div></dl>
-    <DataAge f={r.freshness} className="mt-5" />{r.status === 'feasible' && <p className="text-sm text-warn mt-3">{r.solver.text}</p>}
+    <Feasible f={r.feasibility} className="mt-6" /><DataAge f={r.freshness} className="mt-4" />{r.status === 'feasible' && <p className="text-sm text-warn mt-3">{r.solver.text}</p>}
     <h3 className="text-muted mt-6 mb-2">{t('s_why')}</h3><ul className="space-y-2 text-[1.0625rem] text-soft">{why.map(x => <li key={x} className="flex gap-2.5"><Check size={18} className="text-good mt-1 shrink-0" />{x}</li>)}{late.map((x: any) => <li key={x.plant_id} className="flex gap-2.5"><TriangleAlert size={18} className="text-warn mt-1 shrink-0" />{t('c_late', { p: s(x.plant), n: fmt((1 - x.on_time) * 100) })}</li>)}</ul>
     {r.options.length > 1 && <><h3 className="text-muted mt-7 mb-3">{t('c_all')}</h3><ul className="space-y-4">{r.options.map((x: any) => { const on = p.rows.some((y: any) => y.plant_id === x.plant_id), road = x.plan ? x.plan.freight + x.plan.handling : 0; return <li key={x.plant_id}><div className="flex justify-between gap-4"><span className={on ? 'text-ink font-medium' : 'text-soft'}>{s(x.plant)}</span><span className="text-soft tabular-nums">{x.plan ? inr(x.plan.landed) : t('c_full')}</span></div>
       {x.plan && <div className="mt-1.5 h-3.5 rounded-full bg-white/10 overflow-hidden flex" style={{ opacity: on ? 1 : .6 }}><div className="h-full bg-gradient-to-b from-[#a994ff] to-[#7c5cff] transition-[width] duration-500" style={{ width: `${(x.plan.landed - road) / max * 100}%` }} /><div className="h-full bg-gradient-to-b from-[#ffb16b] to-[#ff8a3d] transition-[width] duration-500" style={{ width: `${road / max * 100}%` }} /></div>}</li> })}</ul>

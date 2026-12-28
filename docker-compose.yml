@@ -21,6 +21,7 @@ services:
     stop_grace_period: 40s
     environment:
       DATABASE_URL: postgresql+psycopg2://godrej:${POSTGRES_PASSWORD}@db:5432/godrej_mi
+      ENVIRONMENT: ${ENVIRONMENT:-production}      # or pilot. Both need sign-in and never load demo data
       FIRST_ADMIN_NAME: ${FIRST_ADMIN_NAME:?set FIRST_ADMIN_NAME in .env}
       FIRST_ADMIN_PASSWORD: ${FIRST_ADMIN_PASSWORD:?set FIRST_ADMIN_PASSWORD in .env}
       CORS_ORIGINS: ${CORS_ORIGINS:-}

@@ -60,6 +60,11 @@ TOOLSET = {
     "sustainability": ("Sustainability intelligence", "Energy, CO₂, water and waste per unit", "manufacturing", ("production", "operations"), True),
     "manpower": ("Manpower intelligence", "Manpower cost and productivity by state, plant and department", "financial", ("workforce",), True),
     "root_cause": ("Root cause intelligence", "Finds what lies behind downtime, late orders and rejects, and how sure that is", "manufacturing", ("production",), True),
+    "material_cover": ("Material intelligence", "Compares material stock with approved orders", "manufacturing", ("production", "capacity"), True),
+    "line_time": ("Production schedule", "Free hours per shift", "manufacturing", ("production", "capacity"), True),
+    "promise_check": ("Production schedule", "Approved orders that no longer fit", "orders", ("production", "capacity"), True),
+    "order_block": ("Order allocation", "What keeps an order from being made", "orders", ("cost", "logistics", "profit"), False),
+    "verified_savings": ("Financial validation", "Savings that finance verified", "financial", ("cost", "profit"), False),
     "plant_outage": ("Risk intelligence", "Re-plans an order without a plant", "strategic", ("cost", "capacity"), False),
 }
 DOMAIN_OF = {"production": "manufacturing", "quality": "manufacturing", "capacity": "manufacturing", "operations": "manufacturing", "cost": "financial", "profit": "financial", "logistics": "logistics", "workforce": "financial", "payroll": "financial"}
@@ -402,7 +407,7 @@ def second_person(db, maker: str | None, approver: str) -> None:
 _id = r"[^/]+"
 BASE, SAFE = ("production",), ("GET", "HEAD", "OPTIONS")
 ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"), act, dat, scoped) for m, p, act, dat, scoped in (
-    ("GET", f"datasets|datasets/{_id}|settings/(?:weights|methodology|rules)|fields|recommendations/config|optimizations/config|assistant/(?:status|examples)|me|master/(?:categories|products)", None, (), True),
+    ("GET", f"datasets|datasets/{_id}|settings/(?:weights|methodology|rules|severity)|fields|recommendations/config|optimizations/config|assistant/(?:status|examples)|me|master/(?:categories|products)", None, (), True),
     ("GET", f"overview|rankings|score-why|trends|plants/{_id}/analytics|compare|products/analysis|export/(?:rankings|comparison)|export/plant/{_id}", None, BASE, True),
     ("GET", f"simple|simple/why/{_id}|simple/home|simple/(?:page|tile)/{_id}", None, BASE, True),      # the same figures in plain sentences; each part is checked again inside
     ("GET", "sustainability", None, ("production", "operations"), True),
@@ -438,6 +443,15 @@ ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"),
     ("GET", f"recommendations|recommendations/{_id}|export/recommendation/{_id}", None, ("production", "quality", "capacity", "operations", "cost"), False),
     ("GET", f"(?:scenarios|optimizations|backtests)(?:/{_id})?|export/optimization/{_id}", None, ("production", "capacity", "cost"), False),
     ("POST", "recommendations|scenarios/outage|optimizations|backtests|robustness/selection", "run_analysis", ("production", "capacity", "cost"), False),
+    ("GET", f"setup|setup/{_id}|setup/{_id}/template|setup-history", None, ("production", "capacity"), False),
+    ("POST|PUT|DELETE", f"setup/{_id}(?:/{_id})?|setup-rules|setup-example", "edit_master", (), False),
+    ("GET", "schedule(?:/conflicts)?|materials", None, ("production", "capacity"), True),          # cut to the person's plants inside
+    ("GET", f"replays(?:/{_id})?", None, ("cost", "logistics"), False),
+    ("POST", "replays|replay-example", "run_analysis", ("cost", "logistics"), False),
+    ("GET", "roi", None, ("cost", "profit"), False),
+    ("POST", f"decisions/{_id}/verify", "approve_decisions", ("cost", "profit"), False),
+    ("GET", f"what-if(?:/{_id})?", None, ("capacity", "cost", "logistics"), False),
+    ("POST", f"what-if(?:/{_id}/propose)?", "run_analysis", ("capacity", "cost", "logistics"), False),
     ("GET", "allocation/options", None, (), False),
     ("GET", "calendar", None, (), True),
     ("PUT", "calendar", "edit_master", (), False),
@@ -461,11 +475,11 @@ ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"),
     ("GET", f"assistant/runs(?:/{_id})?", "admin", (), False),
     ("GET|POST|DELETE", f"assistant/(?:ask|conversations(?:/{_id})?)", "ask", (), True),
     ("GET|POST|PUT|PATCH", r"access/.*", "admin", (), False),
-    ("PUT", "settings/(?:weights|rules)", "admin", (), False),
+    ("PUT", "settings/(?:weights|rules|severity)", "admin", (), False),
     ("POST", "admin/reset-demo", "admin", (), False),
 )]
 PAGES = {"/home": "simple", "/choose": "orders", "/my-plants": "simple", "/problems": "simple", "/more": "simple", "/add": "uploads", "/overview": "overview", "/rankings": "rankings", "/plants": "trends", "/products": "products/analysis", "/ask": "assistant/conversations", "/automations": "automations", "/approvals": "approvals", "/allocation": "orders", "/selection": "recommendations",
-         "/optimization": "optimizations", "/profit": "profit/opportunities", "/decisions": "decisions", "/backtest": "backtests", "/robustness": "robustness/rankings", "/data": "uploads", "/master": "master/compatibility", "/logistics": "logistics", "/demand": "demand", "/sustainability": "sustainability", "/maximise": "maximise", "/investments": "investments", "/manpower": "manpower", "/root-cause": "root-cause", "/investigations": "investigations"}
+         "/optimization": "optimizations", "/profit": "profit/opportunities", "/decisions": "decisions", "/backtest": "backtests", "/robustness": "robustness/rankings", "/data": "uploads", "/master": "master/compatibility", "/logistics": "logistics", "/demand": "demand", "/sustainability": "sustainability", "/maximise": "maximise", "/investments": "investments", "/manpower": "manpower", "/root-cause": "root-cause", "/investigations": "investigations", "/schedule": "schedule", "/setup": "setup", "/evidence": "roi", "/what-if": "what-if"}
 
 
 def pages(a: "Access") -> list[str]:

@@ -9,7 +9,7 @@ from ..database import get_db
 from ..models import Dataset
 from ..services import analytics as an
 from ..services import scoring as sc
-from ..services import access, homepage, plain, whyscore
+from ..services import access, homepage, plain, severity, whyscore
 from .common import AdminDep, current, get_filters
 from ..services.quick import remembered
 
@@ -144,6 +144,21 @@ class RulesIn(BaseModel):
     min_coverage: float | None = Field(None, ge=0.5, le=1)
     aging_after: int | None = Field(None, ge=0, le=364)
     stale_after: int | None = Field(None, ge=1, le=365)
+
+
+class SeverityIn(BaseModel):
+    levels: dict[str, str] = Field(max_length=50)
+
+
+@router.get("/settings/severity")
+def get_severity(db: Session = Depends(get_db)):
+    """How serious each kind of alert is."""
+    return severity.report(db)
+
+
+@router.put("/settings/severity")
+def put_severity(body: SeverityIn, db: Session = Depends(get_db), _=AdminDep):
+    return severity.save(db, body.levels)
 
 
 @router.get("/settings/rules")

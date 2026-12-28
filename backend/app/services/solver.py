@@ -18,9 +18,9 @@ class NoAnswer(Exception):
 class Plan(dict):
     """plant -> units. proven=False: the plan can be carried out, but a better one was not ruled out."""
 
-    def __init__(self, v, proven: bool = True):
+    def __init__(self, v, proven: bool = True, cost: float | None = None):
         super().__init__(v)
-        self.proven = proven
+        self.proven, self.cost = proven, cost
 
 
 def outcome(s) -> bool | None:

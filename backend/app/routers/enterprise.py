@@ -23,7 +23,7 @@ from ..services import savings
 from ..services import reports as rp
 from ..services.analytics import ApiError
 from ..services import access as ac
-from ..services import gate, governance
+from ..services import gate, governance, orderstate
 from .common import AdminDep, current, get_filters, require_admin
 from ..services.quick import remembered
 
@@ -49,6 +49,7 @@ class AllocateIn(BaseModel):
     objective: Literal["landed", "fastest", "quality"] = "landed"
     min_acceptance_pct: float | None = Field(None, gt=0, le=100)
     min_batch_units: int | None = Field(None, ge=0, le=2_000_000_000)
+    allow_overtime: bool = False
 
 
 class SaveIn(AllocateIn):
@@ -92,10 +93,12 @@ def _order(o: CustomerOrder, full=False):
 
 
 @router.get("/orders", tags=["order allocation"])
-def orders(dataset_id: int | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+def orders(request: Request, dataset_id: int | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
     ds = an.resolve_dataset(db, dataset_id)
     q = select(CustomerOrder).where(CustomerOrder.dataset_id == ds.id, CustomerOrder.is_demo.is_(False)).order_by(CustomerOrder.id.desc())
-    return [_order(o) for o in db.scalars(q.limit(limit).offset(offset))]
+    rows = list(db.scalars(q.limit(limit).offset(offset)))
+    state = orderstate.of(db, rows, ds.id, current(request).plants)
+    return [{**_order(o), "delivery": state.get(o.id)} for o in rows]
 
 
 @router.get("/orders/{oid}", tags=["order allocation"])
