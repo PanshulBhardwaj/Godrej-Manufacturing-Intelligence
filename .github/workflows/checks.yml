@@ -37,6 +37,10 @@ jobs:
         if: matrix.db == 'postgresql'
         env: { PGPASSWORD: only-for-this-test }
         run: |
+          # The backup tools must be of the same version as the server. The ones on this computer are newer.
+          mkdir -p "$RUNNER_TEMP/pg16" && for t in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec docker run --rm --network host -v /tmp:/tmp -e PGPASSWORD postgres:16-alpine %s "$@"\n' "$t" > "$RUNNER_TEMP/pg16/$t"; chmod +x "$RUNNER_TEMP/pg16/$t"
+          done; export PATH="$RUNNER_TEMP/pg16:$PATH"; pg_restore --version
           createdb -h localhost -U test one && createdb -h localhost -U test two
           python scripts/pilot_check.py postgresql+psycopg2://test:only-for-this-test@localhost:5432/one postgresql+psycopg2://test:only-for-this-test@localhost:5432/two
   screens:
