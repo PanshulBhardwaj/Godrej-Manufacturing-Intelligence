@@ -68,3 +68,7 @@ test('the level of an alert can be changed in Settings', async ({ page, request 
   const e = (await (await request.get('/api/settings/severity')).json()).events.find((x: any) => x.key === 'plant_cost'); expect(e.level).toBe('info')
   await request.put('/api/settings/severity', { data: { levels: { plant_cost: 'warning' } } })
 })
+test('the menu bar fits before the letters have loaded', async ({ page }) => {
+  await page.route('**/*.woff2', r => r.abort()); await page.setViewportSize({ width: 1024, height: 768 }); await page.goto('/home'); await expect(page.locator('header')).toBeVisible()
+  expect(await page.evaluate(() => Math.max(...[...document.querySelectorAll('header *')].map(e => e.getBoundingClientRect().right)))).toBeLessThanOrEqual(1024 - 16)
+})

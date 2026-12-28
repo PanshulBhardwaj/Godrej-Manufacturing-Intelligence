@@ -17,11 +17,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 HERE, PORT, OK = Path(__file__).resolve().parents[1], int(os.environ.get("PORT", 8199)), []
-B, D, T = f"http://127.0.0.1:{PORT}", timedelta, date.today()
+B, D, T = f"http://127.0.0.1:{PORT}", timedelta, datetime.now(ZoneInfo(os.environ.get("AUTOMATION_TIMEZONE", "Asia/Kolkata"))).date()       # the day as the app counts it, wherever this runs
 tmp = tempfile.mkdtemp(prefix="pilot_")
 
 

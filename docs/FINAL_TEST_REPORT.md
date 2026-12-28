@@ -70,3 +70,5 @@ What changed: exact wording on Home; the savings card is called an estimate; an 
 One existing test changed: the allowed alert levels are now critical, high, warning and information.
 
 Limits: the app records plans and bookings, not progress on the shop floor, so "on track" always means by the plan. The coloured lamps under Plants show the plant score and are not alert levels.
+
+**First run on GitHub (29 December 2026).** The container was built and started for the first time, and its backup and restore worked. The whole backend suite passed on SQLite and on PostgreSQL (655 each). Two things failed and were fixed: the pilot rehearsal took "today" from a computer on UTC while the app counts days in India, and at a width of 1,024 pixels the menu bar was 2 pixels too wide until the font had loaded.

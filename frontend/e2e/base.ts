@@ -6,7 +6,8 @@ export const test = base.extend<{ errors: string[] }>({
 })
 export { expect }
 
-export const iso = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+/** Days from today in India, as the app counts them: GitHub's computers keep UTC, where it is still yesterday for part of the day. */
+export const iso = (days: number) => new Date(Date.now() + 5.5 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10)
 export async function network(api: APIRequestContext) {
   const ds = (await (await api.get('/api/datasets')).json()).find((d: any) => /Five-plant/.test(d.name)), products = await (await api.get('/api/master/products')).json(), cities = (await (await api.get('/api/allocation/options')).json()).destinations
   return { ds: ds.id as number, product: (n: string) => products.find((p: any) => p.name.includes(n)).id as number, city: (n: string) => cities.find((c: any) => c.name === n).id as number }
