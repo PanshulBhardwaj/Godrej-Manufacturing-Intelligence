@@ -3,10 +3,12 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, Empty, ErrorBox, Select, Spinner } from '../components/ui'
 import { api, fmt, inr, pct, shortPlant } from '../lib'
+import { C } from '../theme'
+import { PageTitle } from '../components/page'
 
 const Big = ({ label, value, sub, good }: { label: string; value: string; sub?: string; good?: boolean | null }) => (
   <div className="rounded-2xl glass px-5 py-4"><div className="text-xs text-muted">{label}</div>
-    <div className={`font-display text-[2.3rem] leading-none mt-2 ${good == null ? 'text-ink' : good ? 'text-good' : 'text-bad'}`}>{value}</div>{sub && <div className="text-xs text-muted mt-1.5">{sub}</div>}</div>)
+    <div className={`font-display text-figure mt-2 ${good == null ? 'text-ink' : good ? 'text-good' : 'text-bad'}`}>{value}</div>{sub && <div className="text-xs text-muted mt-1.5">{sub}</div>}</div>)
 
 export default function Backtest() {
   const { datasetId, products, dataset } = useApp()
@@ -27,8 +29,7 @@ export default function Backtest() {
   const chart = (res?.windows || []).map((w: any) => ({ label: `${w.product.split(' ')[0]} ${w.window_start.slice(5)}`, saving: Math.round(w.saving), outcome: w.outcome }))
   return (
     <div>
-      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Backtest &amp; Impact</h1>
-        <p className="text-sm text-muted mt-1 max-w-3xl">Replay past production through the recommendation engine. For each period the engine only sees the history before it, then its split is compared with what was actually done, both valued at each plant's real cost in that period.</p></div>
+      <div className="mb-5"><PageTitle className="" extra="Replay past production through the recommendation engine. For each period the engine only sees the history before it, then its split is compared with what was actually done, both valued at each plant's real cost in that period." /></div>
       <div className="glass rounded-3xl p-5 flex flex-wrap items-end gap-4 mb-5">
         <label className="text-xs text-muted flex flex-col gap-1.5">Window length<Select value={windowDays} onChange={e => setWindowDays(e.target.value)}>{[['14', '2 weeks'], ['28', '4 weeks'], ['56', '8 weeks']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></label>
         <label className="text-xs text-muted flex flex-col gap-1.5">Product<Select value={product} onChange={e => setProduct(e.target.value)}><option value="">All products</option>{products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
@@ -47,21 +48,21 @@ export default function Backtest() {
         <div className="grid xl:grid-cols-[1fr_22rem] gap-5">
           <Card title="Impact summary"><ul className="space-y-2.5 text-sm text-soft">{res.claims.map((c: string, i: number) => <li key={i} className="flex gap-2"><span className="text-accent mt-0.5">▸</span><span>{c}</span></li>)}</ul></Card>
           <Card title="How often it was cheaper">
-            <div className="flex h-8 rounded-full overflow-hidden bg-card2 border border-line">{[['better', s.better, '#7ddc9b'], ['same', s.same, '#52525b'], ['worse', s.worse, '#ff8f87']].map(([k, n, c]: any) => n > 0 && <div key={k} style={{ width: `${n / s.windows * 100}%`, background: c }} className="grid place-items-center text-xs font-semibold text-black">{n}</div>)}</div>
-            <div className="flex gap-4 mt-2 text-xs text-muted"><span><i className="inline-block h-2 w-2 rounded-full mr-1" style={{ background: '#7ddc9b' }} />cheaper</span><span><i className="inline-block h-2 w-2 rounded-full mr-1" style={{ background: '#52525b' }} />same</span><span><i className="inline-block h-2 w-2 rounded-full mr-1" style={{ background: '#ff8f87' }} />costlier</span></div>
+            <div className="flex h-8 rounded-full overflow-hidden bg-card2 border border-line">{[['better', s.better, C.good], ['same', s.same, C.muted], ['worse', s.worse, C.bad]].map(([k, n, c]: any) => n > 0 && <div key={k} style={{ width: `${n / s.windows * 100}%`, background: c }} className="grid place-items-center text-xs font-semibold text-onbrand">{n}</div>)}</div>
+            <div className="flex gap-4 mt-2 text-xs text-muted"><span><i className="inline-block h-2 w-2 rounded-full mr-1" style={{ background: C.good }} />cheaper</span><span><i className="inline-block h-2 w-2 rounded-full mr-1" style={{ background: C.stone }} />same</span><span><i className="inline-block h-2 w-2 rounded-full mr-1" style={{ background: C.bad }} />costlier</span></div>
             {s.actual_acceptance != null && <div className="mt-4 text-sm"><div className="text-xs text-muted">Expected quality (accepted)</div><div>Recommended <b>{pct(s.recommended_acceptance, 2)}</b> · actual <b>{pct(s.actual_acceptance, 2)}</b></div></div>}
           </Card>
         </div>
-        <Card title="Difference by period (positive = recommendation cheaper)"><div className="h-60"><ResponsiveContainer><BarChart data={chart} margin={{ right: 8 }}><CartesianGrid stroke="#222225" vertical={false} /><XAxis dataKey="label" interval={Math.ceil(chart.length / 12)} tick={{ fontSize: 10 }} /><YAxis tickFormatter={v => inr(v)} width={70} /><Tooltip formatter={(v: any) => inr(v)} />
-          <Bar dataKey="saving" radius={[4, 4, 0, 0]}>{chart.map((c: any, i: number) => <Cell key={i} fill={c.outcome === 'better' ? '#ff6a1a' : c.outcome === 'worse' ? '#ff8f87' : '#52525b'} />)}</Bar></BarChart></ResponsiveContainer></div></Card>
-        <Card title="By product"><table className="w-full"><thead><tr><th>Product</th><th className="text-right">Windows</th><th className="text-right">Actual cost</th><th className="text-right">Recommended</th><th className="text-right">Difference</th><th className="text-right">Cheaper / same / costlier</th><th className="text-right">Matched</th></tr></thead>
+        <Card title="Difference by period (positive = recommendation cheaper)"><div className="h-60"><ResponsiveContainer><BarChart data={chart} margin={{ right: 8 }}><CartesianGrid stroke={C.grid} vertical={false} /><XAxis dataKey="label" interval={Math.ceil(chart.length / 12)} tick={{ fontSize: 13 }} /><YAxis tickFormatter={v => inr(v)} width={70} /><Tooltip formatter={(v: any) => inr(v)} />
+          <Bar dataKey="saving" radius={[4, 4, 0, 0]}>{chart.map((c: any, i: number) => <Cell key={i} fill={c.outcome === 'better' ? C.good : c.outcome === 'worse' ? C.bad : C.stone} />)}</Bar></BarChart></ResponsiveContainer></div></Card>
+        <Card title="By product"><table className="w-full"><thead><tr><th>Product</th><th className="text-right">Windows</th><th className="text-right">Actual Cost</th><th className="text-right">Recommended</th><th className="text-right">Difference</th><th className="text-right">Cheaper / Same / Costlier</th><th className="text-right">Matched</th></tr></thead>
           <tbody>{res.by_product.map((p: any) => <tr key={p.product}><td className="font-medium">{p.product}</td><td className="text-right">{p.windows}</td><td className="text-right">{inr(p.actual_cost)}</td><td className="text-right">{inr(p.recommended_cost)}</td>
             <td className={`text-right ${p.saving > 0 ? 'text-good' : p.saving < 0 ? 'text-bad' : ''}`}>{p.saving >= 0 ? '−' : '+'}{inr(Math.abs(p.saving))} ({(Math.abs(p.saving_pct) * 100).toFixed(2)}%)</td><td className="text-right">{p.better} / {p.same} / {p.worse}</td><td className="text-right">{pct(p.avg_overlap, 0)}</td></tr>)}</tbody></table></Card>
         <div className="grid xl:grid-cols-2 gap-5">
           <Card title="What this test does not prove"><ul className="space-y-2 text-sm text-soft">{res.limits.map((l: string, i: number) => <li key={i} className="flex gap-2"><span className="text-warn mt-0.5">●</span><span>{l}</span></li>)}</ul></Card>
           <Card title={`Periods not evaluated (${res.skipped.length})`}>{res.skipped.length ? <ul className="space-y-2 text-sm text-soft max-h-60 overflow-auto">{res.skipped.map((k: any, i: number) => <li key={i}><Badge>{k.product}</Badge> {k.window}: {k.reason}</li>)}</ul> : <p className="text-sm text-muted">Every window could be evaluated.</p>}</Card>
         </div>
-        <details className="text-xs text-muted"><summary className="cursor-pointer text-accent">All {res.windows.length} windows</summary><div className="overflow-x-auto mt-2"><table className="w-full"><thead><tr><th>Product</th><th>Window</th><th className="text-right">Units</th><th className="text-right">Actual</th><th className="text-right">Recommended</th><th className="text-right">Diff</th><th>Recommended split</th></tr></thead>
+        <details className="text-xs text-muted"><summary className="cursor-pointer text-accent">All {res.windows.length} windows</summary><div className="overflow-x-auto mt-2"><table className="w-full"><thead><tr><th>Product</th><th>Window</th><th className="text-right">Units</th><th className="text-right">Actual</th><th className="text-right">Recommended</th><th className="text-right">Diff</th><th>Recommended Split</th></tr></thead>
           <tbody>{res.windows.map((w: any, i: number) => <tr key={i}><td>{w.product}</td><td>{w.window_start} → {w.window_end}</td><td className="text-right">{fmt(w.units)}</td><td className="text-right">{inr(w.actual_cost)}</td><td className="text-right">{inr(w.recommended_cost)}</td><td className={`text-right ${w.saving > 0 ? 'text-good' : w.saving < 0 ? 'text-bad' : ''}`}>{w.saving >= 0 ? '−' : '+'}{inr(Math.abs(w.saving))}</td><td>{Object.entries(w.recommended_split).map(([k, v]: any) => `${shortPlant(k)} ${fmt(v)}`).join(' · ')}</td></tr>)}</tbody></table></div></details>
       </div>}
     </div>)

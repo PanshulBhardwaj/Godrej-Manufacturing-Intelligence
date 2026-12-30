@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from ..database import SessionLocal
 from ..models import AgentRun, Conversation, ConversationTurn, ProductionRecord
 from . import analytics as an
+from . import bizcal
 from . import automation
 from . import freshness as fr
 from . import whyscore
@@ -119,7 +120,7 @@ class Gate:
             e["intent"] = "allocate"                          # "is 5 lakh Cinthol for Delhi possible?"
         due = Q.re.search(rf"\bby (?:the )?(?:end of )?{Q.MON}\b", low)
         if e["intent"] == "allocate" and due and not e.get("due_date"):
-            mth, now = Q.MONTHS[Q.re.search(rf"\b{Q.MON}\b", due[0])[0][:3]], date.today()
+            mth, now = Q.MONTHS[Q.re.search(rf"\b{Q.MON}\b", due[0])[0][:3]], bizcal.today()
             y = now.year + (mth < now.month)
             e["due_date"] = (date(y + mth // 12, mth % 12 + 1, 1) - Q.timedelta(days=1)).isoformat()
         if q.op == "unclear" and e["intent"] in ("unknown", "contribution", "opportunities") and has(r"\b(biggest|main|top|worst) (problem|issue|concern|priorit)|\bfocus on\b|\bprioriti|\bhow (can|could|do|should|might|to)\b.{0,24}\b(cut|reduc|lower|sav|improv|increas|rais|boost|fix)"):
@@ -233,7 +234,7 @@ class Gate:
         has = lambda rx: Q.re.search(rx, low) is not None
         say = lambda h, pts=(), rows=None, col="", link=None: Plan("info", G.OK, e={"intent": "about_data"}, ask=h, info={"points": list(pts), "link": link, "table": {"columns": [col], "rows": [[r] for r in rows]} if rows else None})
         if has(r"\bdata\b.{0,30}\b(up to date|current|fresh|recent|old|cover\w*|from|until|period)\b|\bhow (old|recent|fresh|current) .{0,12}data\b|\bwhat (period|dates?) .{0,20}\bcover") and not named:
-            return say(f"The records run from {Q._day(self.first)} to {Q._day(self.last)}. The newest is {(date.today() - self.last).days} days old.", ["Anything that happened after that date is not in the answers."])
+            return say(f"The records run from {Q._day(self.first)} to {Q._day(self.last)}. The newest is {(bizcal.today() - self.last).days} days old.", ["Anything that happened after that date is not in the answers."])
         if has(r"\bhow many (plants|factories|sites)\b|\blist (all |the |our )*(plants|factories|sites)\b|\bwhat plants\b") and not named:
             return say(f"{'You can see' if self.a.plants is not None else 'There are'} {len(self.names.plants)} plant{'s' if len(self.names.plants) != 1 else ''}.", rows=sorted(self.names.plants.values()), col="Plant")
         if has(r"\b(list|what|which|how many|show)\b.{0,20}\b(products|skus|brands)\b") and (has(r"\b(made|make|makes|produced?|produces|manufactured) (at|in|by)\b|\b(does|do) \w+ (make|produce)\b") or has(r"\bhow many|\blist")) and not (q.order or q.top or q.period) and not has(r"\b(cost|profit|margin|revenue|reject|sales)"):
@@ -330,7 +331,7 @@ class Gate:
                                  "estimate": {"level": "low", "reason": "It depends on demand and prices that are not in the data."}, "missing": {"level": "low", "reason": "The data does not hold enough to answer."}}[basis]
             if basis != "missing" and ans["missing"] and basis == "calculated":
                 ans["confidence"] = {"level": "medium", "reason": f"Added up from {n:,} records, with the gaps listed above."}
-            ans["link"] = ans.get("link") or {"rank": {"to": "/rankings", "label": "Open Plant Rankings"}}.get(q.op if "score" in q.metrics else "")
+            ans["link"] = ans.get("link") or {"rank": {"to": "/rankings", "label": "Open Compare plants"}}.get(q.op if "score" in q.metrics else "")
         if ans.get("suggestions"):                 # never offer a question this person would be refused
             with SessionLocal() as db:
                 now = State("query", query=q.model_dump(mode="json"))

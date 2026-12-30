@@ -18,7 +18,7 @@ from .analytics import ApiError
 TOP, PER_PLANT = 5, 2
 REPORTS = ("executive_daily", "executive_weekly", "executive_monthly")       # they only repeat what the others found
 # (automation, start of the finding's key) -> weight, label. The first that fits counts.
-WEIGHT = (("stock_watch", "short:", 100, "Act soon"), ("plant_performance", "", 90, "Got worse"), ("profit_leakage", "cost_up:", 85, "Got worse"), ("rc_cross", "", 75, "Hurts customers"), ("profit_leakage", "", 70, "Could save money"),
+WEIGHT = (("stock_watch", "short:", 100, "Act soon"), ("promise_check", "time:", 98, "Act soon"), ("promise_check", "material:", 97, "Act soon"), ("promise_check", "people:", 96, "Act soon"), ("promise_check", "late:", 80, "Overdue"), ("promise_check", "", 55, "Worth a look"), ("plant_performance", "", 90, "Got worse"), ("profit_leakage", "cost_up:", 85, "Got worse"), ("rc_cross", "", 75, "Hurts customers"), ("profit_leakage", "", 70, "Could save money"),
           ("rc_downtime", "", 60, "Keeps happening"), ("rc_quality", "", 58, "Keeps happening"), ("rc_orders", "", 56, "Keeps happening"), ("manpower_cost", "", 50, "Got worse"), ("sustainability", "", 45, "Got worse"),
           ("manpower_anomalies", "", 40, "Check the entry"), ("data_quality", "", 35, "Check the data"), ("stock_watch", "", 34, "Money tied up"), ("decision_tracking", "", 32, "Follow up"), ("manpower_efficiency", "", 30, "Worth a look"), ("rc_unknown", "", 28, "Reason missing"))
 RULE = "Stock that runs out comes first, then things that got worse, then problems that hurt customers, then money that could be saved. At most one result per check and two per plant."

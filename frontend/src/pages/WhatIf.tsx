@@ -1,31 +1,32 @@
+import { usePlantLook } from '../components/plantfocus'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ArrowRight, PowerOff } from 'lucide-react'
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, Empty, ErrorBox, Field, Input, Select, Spinner } from '../components/ui'
-import { PALETTE, addDays, api, fmt, inr, pct, useFetch } from '../lib'
+import { addDays, api, fmt, inr, useFetch } from '../lib'
 
 type Errs = Record<string, string>
 
 
 function SplitBar({ items }: { items: any[] }) {
-  const used = items.filter(a => a.quantity > 0), total = used.reduce((t, a) => t + a.quantity, 0) || 1
+  const { color } = usePlantLook(), used = items.filter(a => a.quantity > 0), total = used.reduce((t, a) => t + a.quantity, 0) || 1
   return (
     <div>
       <div className="flex h-8 rounded-full overflow-hidden bg-card2 border border-line" role="img" aria-label={used.map(a => `${a.plant} ${fmt(a.quantity)}`).join(', ')}>
-        {used.map(a => <div key={a.plant_id} style={{ width: `${a.quantity / total * 100}%`, background: PALETTE[items.indexOf(a) % PALETTE.length] }} className="grid place-items-center text-xs font-semibold text-accent-ink overflow-hidden whitespace-nowrap">{a.quantity / total >= 0.15 ? `${(a.quantity / total * 100).toFixed(0)}%` : ''}</div>)}
+        {used.map(a => <div key={a.plant_id} style={{ width: `${a.quantity / total * 100}%`, background: color(a.plant_id) }} className="grid place-items-center text-xs font-semibold text-onbrand overflow-hidden whitespace-nowrap">{a.quantity / total >= 0.15 ? `${(a.quantity / total * 100).toFixed(0)}%` : ''}</div>)}
       </div>
-      <div className="flex flex-wrap gap-x-5 gap-y-1 mt-2 text-xs text-soft">{items.map((a, i) => <span key={a.plant_id} className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full inline-block" style={{ background: PALETTE[i % PALETTE.length] }} />{a.plant.replace(' Plant', '')} <b className="text-ink font-medium">{fmt(a.quantity)}</b></span>)}</div>
+      <div className="flex flex-wrap gap-x-5 gap-y-1 mt-2 text-xs text-soft">{items.map(a => <span key={a.plant_id} className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full inline-block" style={{ background: color(a.plant_id) }} />{a.plant.replace(' Plant', '')} <b className="text-ink font-medium">{fmt(a.quantity)}</b></span>)}</div>
     </div>)
 }
 
 const Delta = ({ label, value, good }: { label: string; value: string; good: boolean | null }) => (
   <div className="rounded-2xl border border-line bg-card2 px-4 py-3"><div className="text-xs text-muted">{label}</div>
-    <div className={`font-display text-[1.9rem] leading-tight ${good === null ? 'text-ink' : good ? 'text-good' : 'text-bad'}`}>{value}</div></div>)
+    <div className={`font-display text-figure ${good === null ? 'text-ink' : good ? 'text-good' : 'text-bad'}`}>{value}</div></div>)
 
 function Side({ title, s, tone }: { title: string; s: any; tone?: string }) {
   return (
     <Card title={title}>
-      {s.status === 'optimal' ? <>
+      {s.status === 'optimal' || s.status === 'feasible' ? <>
         <div className="grid grid-cols-3 gap-3 mb-4">
           <div><div className="text-xs text-muted">Est. cost</div><div className="font-display text-2xl">{inr(s.total_cost)}</div></div>
           <div><div className="text-xs text-muted">Completion</div><div className="font-display text-2xl">{s.completion.slice(5)}</div><div className="text-xs text-muted">{s.working_days} working days</div></div>
@@ -43,11 +44,11 @@ function Result({ r }: { r: any }) {
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <span>{r.product.name}</span>·<span>{fmt(r.request.quantity)} units</span>·<span>{r.request.deadline ? `deadline ${r.request.deadline}` : 'no deadline'}</span>·
         {r.outages.map((o: any) => <Badge key={o.plant_id} tone="amber">{o.plant}: {o.start_date} → {o.end_date}{o.remaining_output_pct ? ` at ${o.remaining_output_pct}% output` : ' full stop'}</Badge>)}
-        <Badge tone={r.dataset.data_type === 'simulated' ? 'amber' : 'green'}>{r.dataset.data_type === 'simulated' ? 'Simulated data' : 'Actual data'}</Badge>
+        <Badge tone={r.dataset.data_type === 'simulated' ? 'slate' : 'green'}>{r.dataset.data_type === 'simulated' ? 'Simulated data' : 'Actual data'}</Badge>
       </div>
       <section className={`rounded-3xl border p-6 ${box}`} role="status">
         <div className="text-xs text-muted mb-1">Verdict</div>
-        <p className="font-display text-[1.9rem] leading-snug text-ink max-w-4xl">{r.verdict}</p>
+        <p className="font-display text-figure text-ink max-w-4xl">{r.verdict}</p>
       </section>
       {c.cost_delta != null && <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Delta label="Cost change" value={`${c.cost_delta >= 0 ? '+' : '−'}${inr(Math.abs(c.cost_delta))}`} good={Math.abs(c.cost_delta) < 1 ? null : c.cost_delta < 0} />
@@ -58,7 +59,7 @@ function Result({ r }: { r: any }) {
       <div className="grid xl:grid-cols-2 gap-5"><Side title="Normal operation" s={r.baseline} /><Side title="With the outage" s={r.scenario} tone={tone} /></div>
 
       <div className="grid xl:grid-cols-2 gap-5">
-        <Card title="Where the units move"><table className="w-full"><thead><tr><th>Plant</th><th className="text-right">Normal</th><th></th><th className="text-right">With outage</th><th className="text-right">Change</th></tr></thead>
+        <Card title="Where the units move"><table className="w-full"><thead><tr><th>Plant</th><th className="text-right">Normal</th><th></th><th className="text-right">With Outage</th><th className="text-right">Change</th></tr></thead>
           <tbody>{r.shifts.map((x: any) => <tr key={x.plant_id}><td>{x.plant}{x.outage && <span className="ml-2"><Badge tone="amber">outage</Badge></span>}</td><td className="text-right">{fmt(x.baseline)}</td><td className="text-dim"><ArrowRight size={14} /></td>
             <td className="text-right font-medium">{fmt(x.scenario)}</td><td className={`text-right ${x.change > 0 ? 'text-warn' : x.change < 0 ? 'text-muted' : 'text-dim'}`}>{x.change === 0 ? '–' : `${x.change > 0 ? '+' : '−'}${fmt(Math.abs(x.change))}`}</td></tr>)}</tbody></table>
           {r.scenario.notes?.length > 0 && <ul className="mt-3 text-xs text-muted space-y-1">{r.scenario.notes.map((n: string) => <li key={n}>• {n}</li>)}</ul>}</Card>
@@ -66,12 +67,12 @@ function Result({ r }: { r: any }) {
       </div>
 
       <Card title="Which plant matters most"><p className="text-xs text-muted mb-3">{r.criticality_note}</p>
-        <table className="w-full"><thead><tr><th>Plant</th><th className="text-right">Units normally</th><th>If it goes down</th><th className="text-right">Extra cost</th><th className="text-right">Extra time</th></tr></thead>
+        <table className="w-full"><thead><tr><th>Plant</th><th className="text-right">Units Normally</th><th>If It Goes Down</th><th className="text-right">Extra Cost</th><th className="text-right">Extra Time</th></tr></thead>
           <tbody>{r.criticality.map((x: any) => <tr key={x.plant_id}><td className="font-medium">{x.plant}</td><td className="text-right">{fmt(x.units_in_baseline)}</td>
-            <td>{x.status === 'optimal' ? <Badge tone={x.cost_delta > 1 ? 'amber' : 'green'}>{x.cost_delta > 1 ? 'order survives, costs more' : 'no impact'}</Badge> : <Badge tone="red">order fails</Badge>}</td>
+            <td>{['optimal', 'feasible'].includes(x.status) ? <Badge tone={x.cost_delta > 1 ? 'amber' : 'green'}>{x.cost_delta > 1 ? 'order survives, costs more' : 'no impact'}</Badge> : <Badge tone="red">order fails</Badge>}</td>
             <td className="text-right">{x.cost_delta != null ? (x.cost_delta > 1 ? `+${inr(x.cost_delta)}` : '–') : <span className="text-bad">short by {fmt(x.shortfall)}</span>}</td>
             <td className="text-right">{x.days_delta != null ? (x.days_delta ? `+${x.days_delta} days` : '–') : '–'}</td></tr>)}</tbody></table></Card>
-      <details className="text-xs text-muted"><summary className="cursor-pointer text-accent">Method and limits</summary><ul className="list-disc ml-5 mt-2 space-y-1">{r.assumptions.map((a: string) => <li key={a}>{a}</li>)}</ul><p className="mt-2">{r.disclaimer}</p></details>
+      <details className="text-xs text-muted"><summary className="cursor-pointer text-accent">Method and Limits</summary><ul className="list-disc ml-5 mt-2 space-y-1">{r.assumptions.map((a: string) => <li key={a}>{a}</li>)}</ul><p className="mt-2">{r.disclaimer}</p></details>
     </div>)
 }
 

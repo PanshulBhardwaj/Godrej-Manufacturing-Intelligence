@@ -95,7 +95,7 @@ def resolve_dataset(db: Session, dataset_id: int | None) -> Dataset:
         return ds
     ds = db.scalars(select(Dataset).order_by(Dataset.created_at.desc(), Dataset.id.desc())).first()
     if not ds:
-        raise ApiError(404, "no_datasets", "No datasets exist yet. Upload one in Data Management or seed the demo data.")
+        raise ApiError(404, "no_datasets", "No datasets exist yet. Upload one in Import and validate data or seed the demo data.")
     return ds
 
 

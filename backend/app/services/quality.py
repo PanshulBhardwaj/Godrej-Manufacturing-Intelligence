@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from . import analytics as an
+from . import bizcal
 from . import scoring as sc
 
 GROUPS = {  # KPI group -> columns that must be (mostly) present
@@ -45,7 +46,7 @@ def quality_report(df: pd.DataFrame, today: date | None = None, intake: dict | N
     n = len(df)
     if n == 0:
         return {"empty": True, "message": "No records to assess."}
-    today = today or date.today()
+    today = today or bizcal.today()
     out: dict = {"empty": False, "rows": int(n), "date_min": str(df.date.min().date()), "date_max": str(df.date.max().date()),
                  "plants": int(df.plant.nunique()), "products": int(df["product"].dropna().nunique())}
     span_days = (df.date.max() - df.date.min()).days + 1
@@ -205,7 +206,7 @@ def quality_report(df: pd.DataFrame, today: date | None = None, intake: dict | N
     concl.append(("Plant selection for a product", "reliable" if sel_ok and len(prod_ok) >= max(1, int(d["product"].nunique() * 0.5)) else "limited" if prod_ok else "not possible",
                   f"{len(prod_ok)} product(s) have 30+ days of history at two or more plants." if prod_ok else "No product has 30+ days of history at two plants."))
     concl.append(("Order allocation (optimiser)", "reliable" if sel_ok and groups_ok["Capacity"] else "limited" if sel_ok else "not possible",
-                  "Needs cost per plant and product" + (", plus capacity in the data." if not groups_ok["Capacity"] else ", and capacity is available.") + " Capacity can also come from Master Data."))
+                  "Needs cost per plant and product" + (", plus capacity in the data." if not groups_ok["Capacity"] else ", and capacity is available.") + " Capacity can also come from Plants and products."))
     concl.append(("Backtest of recommendations", "reliable" if span_days >= 150 and cost_ok else "limited" if span_days >= 90 else "not possible", f"{span_days} days of history (150+ recommended)."))
     out["conclusions"] = [{"feature": a, "status": b, "reason": c} for a, b, c in concl]
     return an._clean(out)

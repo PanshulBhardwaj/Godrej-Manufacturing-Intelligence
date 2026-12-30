@@ -469,7 +469,7 @@ def test_further_analysis_of_a_saving_and_a_plant_problem(client):
         assert kind == "Plant problem" or any("four-week periods" in p for p in a["points"])
         assert detail(client, a["run_id"])["status"] == "succeeded"
         assert client.post(u, json={"status": "approved"}).status_code == 200
-    s = client.get("/api/automations").json(); assert s["stats"]["configured"] == 20 and len(s["items"]) == 20
+    s = client.get("/api/automations").json(); assert s["stats"]["configured"] == 21 and len(s["items"]) == 21
 
 
 def test_further_analysis_of_an_order(client, ds):
@@ -515,7 +515,7 @@ def test_export_and_overview(client, october):
         assert "Findings" in pd.ExcelFile(io.BytesIO(x.content)).sheet_names
     s = client.get("/api/automations").json()["stats"]
     with SessionLocal() as db:
-        assert s["succeeded"] == db.scalar(select(func.count(AutomationRun.id)).where(AutomationRun.status.in_(("succeeded", "partial")))) and s["configured"] == 20
+        assert s["succeeded"] == db.scalar(select(func.count(AutomationRun.id)).where(AutomationRun.status.in_(("succeeded", "partial")))) and s["configured"] == 21
 
 
 def test_the_real_background_worker(client, ds, fake):

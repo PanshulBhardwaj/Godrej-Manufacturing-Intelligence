@@ -1,13 +1,16 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Route, Routes, Navigate, useLocation, Link } from 'react-router-dom'
-import { Target, ALargeSmall, Asterisk, Factory, HelpCircle, Home as House, LayoutGrid, Loader2, MessageCircleQuestion, Settings as Cog, UploadCloud, X } from 'lucide-react'
+import { ClipboardCheck, Compass, Factory, HelpCircle, Home as House, KeyRound, LayoutGrid, Loader2, LogOut, MessageCircleQuestion, Settings as Cog, Target, UploadCloud, UserRound, X } from 'lucide-react'
 import { useApp } from './ctx'
-import { useMe } from './components/session'
-import { PageHelp } from './components/help'
+import { signOut, useMe } from './components/session'
 import { useBusy, usePoll } from './lib'
-import { Select, Badge, Spinner, ErrorBox } from './components/ui'
+import { Select, Spinner, ErrorBox } from './components/ui'
+import { Pick } from './components/pick'
+import { DataLine } from './components/reliability'
+import { AskButton, QuickSearch } from './components/quick'
+import { startTour, Tour } from './components/tour'
 import { Glide, Safe, Short, SlideNav } from './components/simple'
-import { Prefs, setPrefs, usePrefs, useWords } from './prefs'
+import { nameOf, PLACES, usePrefs, useWords, word } from './prefs'
 import Home from './pages/Home'
 
 const Overview = lazy(() => import('./pages/Overview'))
@@ -41,52 +44,62 @@ const Sustainability = lazy(() => import('./pages/Sustainability'))
 const Maximise = lazy(() => import('./pages/Maximise'))
 const Investments = lazy(() => import('./pages/Investments'))
 const Manpower = lazy(() => import('./pages/Manpower'))
+const Schedule = lazy(() => import('./pages/Schedule'))
+const Setup = lazy(() => import('./pages/Setup'))
+const Evidence = lazy(() => import('./pages/Evidence'))
+const Scenarios = lazy(() => import('./pages/Scenarios'))
 const Guide = lazy(() => import('./pages/Guide'))
 const RootCause = lazy(() => import('./pages/RootCause'))
 const Investigations = lazy(() => import('./pages/Investigations'))
 
-const GROUPS = [
-  { name: 'Dashboard', items: [['/overview', 'Overview'], ['/rankings', 'Plant Rankings'], ['/plants', 'Plant Analytics'], ['/products', 'Product Analysis'], ['/root-cause', 'Root Cause'], ['/demand', 'Demand & Stock'], ['/manpower', 'Manpower'], ['/sustainability', 'Sustainability']] },
-  { name: 'Ask', items: [['/ask', 'Ask a question']] },
-  { name: 'Automate', items: [['/automations', 'Automations'], ['/investigations', 'Investigations'], ['/approvals', 'Approvals']] },
-  { name: 'Decide', items: [['/choose', 'Best plant'], ['/allocation', 'Order Allocation'], ['/selection', 'Plant Selection'], ['/optimization', 'Production Optimization']] },
-  { name: 'Profit', items: [['/profit', 'Profit Analytics'], ['/maximise', 'Company Profit'], ['/investments', 'Investments'], ['/decisions', 'Decisions']] },
-  { name: 'Trust', items: [['/backtest', 'Backtest & Impact'], ['/robustness', 'Robustness Check']] },
-  { name: 'Data', items: [['/data', 'Data Management'], ['/master', 'Master Data'], ['/logistics', 'Logistics & Prices']] },
-]
+/** The same four sections and the same names as under More. */
+const GROUPS = [{ name: 'Home', items: [['/home', 'Home']] }, { name: 'Ask', items: [['/ask', 'Ask']] },
+  ...(['g_decide', 'g_look', 'g_follow', 'g_set'] as const).map(g => ({ name: word('en', g), items: PLACES.filter(p => p[1] === g && !['/problems', '/guide', '/settings'].includes(p[0])).map(p => [p[0], nameOf(p[0])]) }))]
 
-/** How the app looks and which records it shows. One place instead of a row of controls on every page. */
-function Display() {
-  const p = usePrefs(), { t } = useWords(), { datasets, datasetId, setDatasetId } = useApp(), [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null)
+const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'LU'
+/** Who is working, how the app looks, which records it shows, and the pages that belong to the person instead of the work. */
+function Account() {
+  const p = usePrefs(), me = useMe(), { t } = useWords(), { pathname } = useLocation(), { datasets, datasetId, setDatasetId } = useApp(), [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null)
+  useEffect(() => setOpen(false), [pathname])
   useEffect(() => { if (!open) return; const f = (e: any) => { if (e.key === 'Escape' || (e.type === 'pointerdown' && !box.current?.contains(e.target))) setOpen(false) }; document.addEventListener('keydown', f); document.addEventListener('pointerdown', f); return () => { document.removeEventListener('keydown', f); document.removeEventListener('pointerdown', f) } }, [open])
-  const Pick = <K extends keyof Prefs>({ k, label, xs }: { k: K; label: string; xs: [Prefs[K], string][] }) => <div role="group" aria-label={label}><p className="text-sm text-muted mb-1.5">{label}</p><div className="flex rounded-2xl bg-black/30 p-1">{xs.map(([v, l]) => <button key={v} type="button" aria-pressed={p[k] === v} onClick={() => setPrefs({ [k]: v })} className={`press flex-1 rounded-xl px-3 py-2.5 cursor-pointer ${p[k] === v ? 'lens text-ink font-medium' : 'text-soft'}`}>{l}</button>)}</div></div>
-  return <div ref={box} className="relative"><button type="button" aria-expanded={open} aria-label={t('display')} title={t('display')} onClick={() => setOpen(!open)} className="press bar h-12 w-12 rounded-full grid place-items-center text-ink cursor-pointer">{open ? <X size={20} /> : <ALargeSmall size={22} />}</button>
-    {open && <div className="sheet absolute right-0 top-14 z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-3xl p-5 space-y-4">
-      <Pick k="view" label={t('view')} xs={[['simple', t('simple')], ['full', t('full')]]} />
-      {p.view === 'simple' && <Pick k="lang" label={t('language')} xs={[['en', 'English'], ['hi', 'हिंदी']]} />}
-      <Pick k="size" label={t('size')} xs={[['normal', t('n_')], ['big', t('big')], ['huge', t('huge')]]} />
-      <label className="block text-sm text-muted">{t('records')}<Select value={datasetId ?? ''} onChange={e => setDatasetId(Number(e.target.value))} className="mt-1.5 w-full !py-2.5">{datasets.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></label></div>}</div>
+  const may = (to: string) => me.pages.includes(to), row = 'press w-full rounded-xl px-3 min-h-[2.75rem] flex items-center gap-3 text-left text-[.9375rem] leading-tight text-soft hover:text-ink hover:bg-brand/[.06] cursor-pointer', big = initials(me.name)
+  const Row = ({ to, I, children }: { to: string; I: any; children: ReactNode }) => <li><Link to={to} onClick={() => setOpen(false)} className={row}><I size={18} strokeWidth={1.7} className="shrink-0 text-muted" aria-hidden />{children}</Link></li>
+  const Part = ({ name, children }: { name: string; children: ReactNode }) => <section aria-label={name} className="border-t border-line pt-3"><h2 className="px-3 text-xs font-semibold text-muted mb-1">{name}</h2>{children}</section>
+  return <div ref={box} className="relative"><button type="button" data-account aria-expanded={open} aria-label={`${big}, ${me.name}. ${t('display')}`} title={me.name} onClick={() => setOpen(!open)} className="press outline-btn text-brand h-11 w-11 rounded-full grid place-items-center font-semibold cursor-pointer">{open ? <X size={19} strokeWidth={1.8} aria-hidden /> : big}</button>
+    {open && <div data-profile className={`sheet !absolute right-0 top-14 z-50 w-[21rem] max-w-[calc(100vw-2rem)] ${p.view === 'simple' ? 'max-lg:max-h-[calc(100dvh-10.5rem)]' : ''} max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-3xl p-4 space-y-3`}>
+      <div className="flex items-center gap-3.5 px-1 pt-1"><span className="drop navy h-12 w-12 rounded-full grid place-items-center font-semibold text-brand shrink-0" aria-hidden>{big}</span><p className="leading-snug min-w-0"><span className="block font-semibold text-ink break-words">{me.name}</span><span className="block text-sm text-muted">{me.role}</span>{me.plant_names && <span className="block text-sm text-muted">{me.plant_names.length ? me.plant_names.join(', ') : t('u_noplant')}</span>}</p></div>
+      <Part name={t('u_account')}><ul>{me.controlled && <><Row to="/settings#account" I={UserRound}>{t('u_mine')}</Row><Row to="/settings#password" I={KeyRound}>{t('u_pass')}</Row></>}<Row to="/settings" I={Cog}>{nameOf('/settings', p.lang)}</Row><li><button type="button" onClick={signOut} className={row}><LogOut size={18} strokeWidth={1.7} className="shrink-0 text-muted" aria-hidden />{t('sign_out')}</button></li></ul></Part>
+      <Part name={t('u_app')}><ul>{may('/ask') && <Row to="/ask" I={MessageCircleQuestion}>{t('ask')}</Row>}{may('/add') && <Row to="/add" I={UploadCloud}>{t('add')}</Row>}<Row to="/guide" I={HelpCircle}>{nameOf('/guide', p.lang)}</Row>{may('/home') && <li><button type="button" onClick={() => { setOpen(false); startTour() }} className={row}><Compass size={18} strokeWidth={1.7} className="shrink-0 text-muted" aria-hidden />{t('u_tour')}</button></li>}</ul>
+        <div className="space-y-3 px-3 pt-2">{p.view === 'simple' && <Pick k="lang" label={t('language')} xs={[['en', 'English'], ['hi', 'हिंदी']]} />}
+          <label className="block text-xs text-muted">{t('records')}<Select value={datasetId ?? ''} onChange={e => setDatasetId(Number(e.target.value))} className="mt-1.5 w-full !py-2.5">{datasets.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></label></div></Part></div>}</div>
 }
 
-const TABS = [['/home', 'home', House], ['/choose', 'choose', Target], ['/my-plants', 'plants', Factory], ['/ask', 'ask', MessageCircleQuestion], ['/add', 'add', UploadCloud], ['/more', 'more', LayoutGrid]] as const
+const TABS = [['/home', 'home', House], ['/choose', 'choose', Target], ['/my-plants', 'plants', Factory], ['/approvals', 'approvals', ClipboardCheck], ['/more', 'more', LayoutGrid]] as const
+/** The frame of every page: a header of clear glass that stays in reach, the pages of the section, and the page itself on the marble. */
+function Shell({ busy, nav, below, tabs, children }: { busy: boolean; nav: ReactNode; below?: ReactNode; tabs?: ReactNode; children: ReactNode }) {
+  const { t } = useWords(), { pathname } = useLocation(), [moved, setMoved] = useState(false)
+  useEffect(() => { const f = () => setMoved(scrollY > 24); f(); addEventListener('scroll', f, { passive: true }); return () => removeEventListener('scroll', f) }, [])      // the name has no box of its own, so it steps aside once the page moves under it
+  useEffect(() => { window.scrollTo(0, 0); document.querySelectorAll<HTMLElement>('.no-bar').forEach(b => { const a = b.querySelector<HTMLElement>('[aria-current=page]'); if (a && b.scrollWidth > b.clientWidth) b.scrollLeft = a.offsetLeft - (b.clientWidth - a.offsetWidth) / 2 }) }, [pathname])
+  return <div className={`min-h-screen pt-2 lg:pt-3 px-3 sm:px-5 lg:px-8 2xl:px-12 ${tabs ? 'pb-44 lg:pb-28' : 'pb-28'}`}><Loading on={busy} /><div className="max-w-[1600px] mx-auto">
+    <header className={`z-40 top-2 lg:top-3 ${tabs ? 'sticky' : 'xl:sticky'}`}><div className={`flex items-center gap-x-3 gap-y-2 px-1 lg:px-2 ${tabs ? '' : 'max-xl:flex-wrap'}`}><Link to="/home" aria-label={`GMI, Godrej Manufacturing Intelligence. ${t('home')}`} className={`press lg:flex-1 max-lg:mr-auto font-display text-[1.6rem] leading-none text-brand py-1.5 tracking-[-.02em] transition-opacity duration-200 ${moved ? 'opacity-0 pointer-events-none focus:opacity-100' : ''}`}>GMI</Link>
+      {nav && <div data-tour="main-navigation" className={`topbar rounded-[1.75rem] p-1.5 ${tabs ? 'max-lg:hidden' : 'max-xl:order-last max-xl:w-full'}`}>{nav}</div>}
+      <span className="lg:flex-1 flex justify-end items-center gap-2.5"><QuickSearch /><Account /></span></div></header>
+    {below}<DataLine className="mt-4 mb-4 lg:mb-5 px-1" />
+    {children}</div>
+    <AskButton tabs={!!tabs} />{tabs}</div>
+}
 
 function Simple({ busy, waiting, children }: { busy: boolean; waiting: number; children: any }) {
-  const { dataset } = useApp(), me = useMe(), { t } = useWords(), { pathname } = useLocation(), tabs = TABS.filter(([to]) => me.pages.includes(to))
-  const on = tabs.find(([to]) => pathname === to || pathname.startsWith(to + '/'))?.[0] ?? (pathname === '/data' ? '/add' : '/more')
-  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
-  return <div className="relative z-10 min-h-screen px-4 md:px-6 pb-32 md:pb-16"><Loading on={busy} />
-    <header className="sticky top-0 z-40 pt-3 md:pt-4 flex items-center gap-3 max-w-6xl mx-auto"><Link to="/home" aria-label={t('home')} className="press h-12 w-12 rounded-full bg-white grid place-items-center text-black shrink-0"><Asterisk size={24} strokeWidth={2.2} /></Link>
-      <SlideNav on={on} className="relative hidden md:flex bar rounded-full p-1.5 mx-auto" item="rounded-full px-4 lg:px-5 py-2.5 gap-2" tabs={tabs.map(([to, k, I]) => ({ to, label: t(k), I, dot: k === 'more' && waiting > 0 }))} />
-      <span className="flex-1 md:hidden" /><Display /></header>
-    {dataset && dataset.data_type !== 'actual' && <p className="text-center text-warn text-sm mt-4">{t('practice')}</p>}
-    <div className="mt-6 md:mt-10 max-w-6xl mx-auto"><Glide order={tabs.findIndex(([to]) => to === on)}>{children}</Glide></div>
-    <SlideNav on={on} className="md:hidden fixed inset-x-3 bottom-3 z-40 bar rounded-[1.9rem] p-1.5 flex" item="flex-1 min-w-0 rounded-[1.5rem] py-2 flex-col gap-0.5 text-[11px] leading-tight text-center" tabs={tabs.map(([to, k, I]) => ({ to, label: t(k), I, dot: k === 'more' && waiting > 0 }))} /></div>
+  const me = useMe(), { t } = useWords(), { pathname } = useLocation(), mine = TABS.filter(([to]) => me.pages.includes(to))
+  const on = mine.find(([to]) => pathname === to || pathname.startsWith(to + '/'))?.[0] ?? '/more', dot = (k: string) => k === 'approvals' && waiting > 0 ? String(waiting) : undefined
+  return <Shell busy={busy} nav={<SlideNav on={on} className="hidden lg:flex relative" item="px-5 xl:px-7 py-2.5 gap-2 text-[.9375rem]" tabs={mine.map(([to, k]) => ({ to, label: t(k) }))} />}
+    tabs={<SlideNav mark="main-navigation" on={on} className="lg:hidden !fixed inset-x-2 sm:inset-x-4 md:max-w-xl md:mx-auto bottom-2 z-40 topbar rounded-3xl p-1.5 flex" item="flex-1 min-w-0 px-1 py-1.5 flex-col gap-0.5 text-[.8125rem] leading-tight text-center" tabs={mine.map(([to, k, I]) => ({ to, label: t(k === 'choose' ? 'plan_s' : k), I, dot: dot(k) }))} />}><Glide>{children}</Glide></Shell>
 }
 
-const Loading = ({ on }: { on: boolean }) => <div className={`fixed inset-x-0 top-0 h-0.5 bg-purple z-50 transition-opacity duration-150 ${on ? 'opacity-100 animate-pulse' : 'opacity-0'}`} role="status" aria-label={on ? 'Loading' : undefined} />
+const Loading = ({ on }: { on: boolean }) => <div className={`fixed inset-x-0 top-0 h-0.5 bg-brand z-[80] transition-opacity duration-150 ${on ? 'opacity-100 animate-pulse' : 'opacity-0'}`} role="status" aria-label={on ? 'Loading' : undefined} />
 
 export default function App() {
-  const { datasets, datasetId, setDatasetId, dataset, error } = useApp(), { view } = usePrefs(), simple = view === 'simple'
+  const { datasets, datasetId, error } = useApp(), { view } = usePrefs(), simple = view === 'simple'
   const { pathname } = useLocation()
   const busy = useBusy()
   const me = useMe()
@@ -96,7 +109,7 @@ export default function App() {
   const main = <main className="min-w-0" aria-busy={busy}>
           {!datasets.length && !error ? <Spinner /> : error ? <ErrorBox message={error} /> :
             <Safe at={pathname}><Suspense fallback={<Spinner />}><Short><Routes>
-              <Route path="/" element={<Navigate to={simple ? '/home' : '/overview'} replace />} />
+              <Route path="/" element={<Navigate to={me.pages.includes('/home') ? '/home' : '/overview'} replace />} />
               <Route path="/home" element={<Home />} />
               <Route path="/my-plants" element={<MyPlants />} />
               <Route path="/my-plants/:id" element={<MyPlants />} />
@@ -125,6 +138,10 @@ export default function App() {
               <Route path="/demand" element={<DemandStock />} />
               <Route path="/sustainability" element={<Sustainability />} />
               <Route path="/manpower" element={<Manpower />} />
+              <Route path="/schedule" element={<Schedule />} />
+              <Route path="/setup" element={<Setup />} />
+              <Route path="/evidence" element={<Evidence />} />
+              <Route path="/what-if" element={<Scenarios />} />
               <Route path="/guide" element={<Guide />} />
               <Route path="/root-cause" element={<RootCause />} />
               <Route path="/investigations" element={<Investigations />} />
@@ -137,40 +154,9 @@ export default function App() {
               <Route path="/settings" element={<SettingsPage />} />
             </Routes></Short></Suspense></Safe>}
         </main>
-  if (simple) return <><div className="lights" /><Simple busy={busy} waiting={waiting}>{main}</Simple></>
-  return (
-    <><div className="lights" /><div className="relative z-10 min-h-screen p-3 md:p-5">
-      <div className="max-w-[1600px] mx-auto">
-        <Loading on={busy} />
-        {dataset?.data_type !== 'actual' && <div className="mb-3 rounded-full border border-warn/30 bg-warn/10 text-warn text-xs font-medium px-5 py-1.5 text-center">
-          Practice figures. These are simulated, not real Godrej results.
-        </div>}
-        <header className="flex items-center gap-3 flex-wrap relative z-40">
-          <Link to="/overview" aria-label="Godrej Manufacturing Intelligence home" className="h-12 w-12 rounded-full bg-white grid place-items-center text-black shrink-0"><Asterisk size={24} strokeWidth={2.2} /></Link>
-          <nav aria-label="Main" className="flex-1 flex justify-center gap-2 flex-wrap">
-            {groups.map(g => {
-              const active = group?.name === g.name
-              return <NavLink key={g.name} to={g.items[0][0]} className={`rounded-full px-4 xl:px-6 py-2.5 md:py-3 text-sm border transition-colors duration-150 ${active ? 'bg-white text-black border-white font-medium' : 'bar text-soft hover:text-ink'}`}>{g.name}{g.name === 'Automate' && running > 0 && <Loader2 size={13} className="inline ml-2 animate-spin" aria-label={`${running} running`} />}{g.name === 'Automate' && waiting > 0 && <span className="ml-2 rounded-full bg-orange text-black text-xs font-medium px-1.5 py-0.5" aria-label={`${waiting} waiting for approval`}>{waiting}</span>}</NavLink>
-            })}
-          </nav>
-          <NavLink to="/guide" aria-label="Guide and explanations" title="Guide" className={({ isActive }) => `h-12 w-12 rounded-full border grid place-items-center transition-colors duration-150 ${isActive ? 'bg-white text-black border-white' : 'bar text-soft hover:text-ink'}`}><HelpCircle size={19} /></NavLink>
-          <NavLink to="/settings" aria-label="Settings" className={({ isActive }) => `h-12 w-12 rounded-full border grid place-items-center transition-colors duration-150 ${isActive ? 'bg-white text-black border-white' : 'bar text-soft hover:text-ink'}`}><Cog size={19} /></NavLink><Display />
-        </header>
-
-        {group && <div className="flex items-center gap-2 flex-wrap mt-4 pl-1" aria-label={`${group.name} pages`}>
-          {group.items.map(([to, label]) => <NavLink key={to} to={to} className={({ isActive }) => `rounded-full px-4 py-1.5 text-[13px] transition-colors duration-150 ${isActive ? 'bg-purple/20 text-ink border border-purple/60' : 'text-muted hover:text-ink border border-transparent'}`}>{label}{to === '/approvals' && waiting > 0 && ` (${waiting})`}</NavLink>)}
-          <div className="ml-auto flex items-center gap-2 flex-wrap">
-            <label className="text-xs text-muted" htmlFor="ds">Choose dataset:</label>
-            <Select id="ds" value={datasetId ?? ''} onChange={e => setDatasetId(Number(e.target.value))} className="rounded-full pl-4 max-w-[16rem] md:max-w-none md:min-w-[16rem]">
-              {datasets.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select>
-            {dataset && <Badge tone={dataset.data_type === 'simulated' ? 'amber' : 'green'}>{dataset.data_type === 'simulated' ? 'Simulated' : 'Actual'}</Badge>}
-          </div>
-        </div>}
-        {!group && <div className="mt-4 flex items-center gap-2"><label className="text-xs text-muted" htmlFor="ds2">Dataset:</label><Select id="ds2" value={datasetId ?? ''} onChange={e => setDatasetId(Number(e.target.value))} className="rounded-full pl-4 min-w-0">{datasets.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></div>}
-
-        <PageHelp />
-        <div className="mt-6">{main}</div>
-        <footer className="mt-10 text-center text-[11px] text-dim">Godrej Manufacturing Intelligence &amp; Plant Performance Optimization System · demo build</footer>
-      </div>
-    </div></>)
+  if (simple) return <><Simple busy={busy} waiting={waiting}>{main}</Simple><Tour /></>
+  return <><Shell busy={busy} nav={<SlideNav on={group?.items[0][0] ?? ''} className="relative flex flex-wrap max-md:flex-nowrap max-md:overflow-x-auto no-bar max-md:py-1 max-md:px-1" item="shrink-0 px-3.5 2xl:px-5 py-2.5 gap-2 text-[.9375rem] whitespace-nowrap" tabs={groups.map(g => ({ to: g.items[0][0], label: g.name }))} />}
+    below={group && group.items.length > 1 && <div role="group" aria-label={`${group.name} pages`} data-subnav className="flex flex-wrap max-md:flex-nowrap max-md:overflow-x-auto no-bar max-md:-mx-3 max-md:px-3 max-md:pb-1.5 gap-2 mt-4">{group.items.map(([to, label]) => <NavLink key={to} to={to} className={({ isActive }) => `press outline-btn shrink-0 whitespace-nowrap rounded-xl px-3 2xl:px-4 h-11 inline-flex items-center gap-2 text-[.9375rem] font-medium ${isActive ? 'on' : ''}`}>{label}{to === '/approvals' && waiting > 0 && <span className="text-xs rounded-full drop flat amber text-warn font-semibold px-2">{waiting}</span>}</NavLink>)}{running > 0 && <span className="text-sm text-soft inline-flex items-center gap-1.5 ml-auto" role="status"><Loader2 size={14} className="animate-spin" aria-hidden />{running} running</span>}</div>}>
+    {main}
+    <footer className="mt-10 text-center text-xs text-dim">Godrej Manufacturing Intelligence, Demo Build</footer></Shell><Tour /></>
 }

@@ -326,7 +326,7 @@ def overview(db: Session, dataset_id: int | None, *, scope=None, detailed: bool 
     if t["units"] is None:
         miss.append("There are no production records for some of these months, so cost per unit uses only the months that have both.")
     if any(r["state"] == "State not on file" for r in st_rows):
-        miss.append("At least one plant has no state in Master Data. Add it there; it is never guessed from the plant's name.")
+        miss.append("At least one plant has no state in Plants and products. Add it there; it is never guessed from the plant's name.")
     if t["parts"].get("unsplit"):
         miss.append(f"{inr(t['parts']['unsplit'])} came only as a total, so it cannot be split into cost categories.")
     return an._clean({**base, "enough": True, "why": None, "options": opts, "from": str(ms[0]), "to": str(ms[-1]), "total": t, "states": st_rows, "plants": sorted(pl, key=lambda r: -r["total"]), "departments": cut(["department"]), "employment": cut(["category"]),

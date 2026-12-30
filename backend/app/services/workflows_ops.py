@@ -137,7 +137,7 @@ def st_report(c: Ctx) -> dict:
     f = []
     for i in s["items"]:
         if i["status"] in ("urgent", "order"):
-            f.append(_finding(f"short:{i['item']}", f"{i['item']} {'will run out before a new delivery can arrive' if i['status'] == 'urgent' else 'has reached its order point'}", [f"{i['units']:,.0f} in stock on {_day(i['counted'])}, enough for {i['days_cover']:.0f} days.", f"Restocking takes about {i['lead_days']:.0f} days."], action=f"Order about {i['order_now']:,.0f}.", risk="Stock may have moved since the last count.", new=f"short:{i['item']}" not in seen))
+            f.append(_finding(f"short:{i['item']}", f"{i['item']} {('was about to run out at the last count' if i['forecast'] == 'past' else 'will run out before a new delivery can arrive') if i['status'] == 'urgent' else 'has reached its order point'}", [f"{i['units']:,.0f} in stock on {_day(i['counted'])}, enough for {i['days_cover']:.0f} days from then.", *([f"By that count it ran out around {_day(i['runs_out'])}. Count it again to know the stock today."] if i["forecast"] == "past" else []), f"Restocking takes about {i['lead_days']:.0f} days."], action=f"Order about {i['order_now']:,.0f}.", risk="Stock may have moved since the last count.", new=f"short:{i['item']}" not in seen))
         elif i["status"] == "excess":
             f.append(_finding(f"excess:{i['item']}", f"{i['item']}: about {i['excess_units']:,.0f} more than needed for 90 days", [f"Enough for {i['days_cover']:.0f} days." + (f" {inr(i['excess_value'])} is tied up." if i["excess_value"] else "")], action="Make or buy less until it is used up.", new=f"excess:{i['item']}" not in seen))
     for p in d["products"]:

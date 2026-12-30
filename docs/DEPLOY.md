@@ -27,7 +27,10 @@ A copy of the database is written to `./backups` every day and the last 7 are ke
 
 Restore: `docker compose exec -T db pg_restore -U godrej -d godrej_mi --clean --if-exists < backups/<file>.dump`
 
-## What changes in production (`ENVIRONMENT=production`)
+## What changes in a pilot or production (`ENVIRONMENT=pilot` or `ENVIRONMENT=production`)
+* Demo data is never created, whatever `AUTO_SEED_DEMO` says, and "Reset demo data" is refused. Simulated and real records cannot mix.
+* A misspelled `ENVIRONMENT` stops the start instead of quietly running without sign-in.
+* Settings > People and access offers a two-person rule: whoever makes a proposal cannot approve it.
 * The app refuses to start without a first administrator, and nobody can switch sign-in off.
 * Every request needs a session. The cookie cannot be read by scripts and is sent only over HTTPS and only from the app's own pages.
 * The API documentation pages are off. Security headers and HTTPS-only are on. Logs are one JSON line per event.

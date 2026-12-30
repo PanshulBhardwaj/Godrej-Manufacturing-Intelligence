@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Decision, DecisionOutcome, Dataset
 from . import analytics as an
+from . import bizcal, savings
 from . import scoring as sc
 from .allocation import inr
 from .analytics import ApiError
@@ -49,7 +50,7 @@ def moves(d: Decision) -> list[str]:
 
 def source(d: Decision) -> str:
     h = (d.history or [{}])[0]
-    return f"Investigation {(d.evidence or {}).get('investigation')}" if d.category == "corrective_action" else h.get("by") if (d.evidence or {}).get("automation_run") else "Order Allocation" if d.category == "order_allocation" else "Profit Analytics"
+    return f"Investigation {(d.evidence or {}).get('investigation')}" if d.category == "corrective_action" else h.get("by") if (d.evidence or {}).get("automation_run") else "Orders" if d.category == "order_allocation" else "Profit and cost leakage"
 
 
 def view(d: Decision, o: DecisionOutcome | None = None) -> dict:
@@ -57,7 +58,7 @@ def view(d: Decision, o: DecisionOutcome | None = None) -> dict:
     return {"id": d.id, "title": d.title, "category": d.category, "data_class": d.data_class, "status": d.status, "owner": d.owner,
             "due_date": d.due_date.isoformat() if d.due_date else None, "expected_saving": e, "actual_saving": a, "variance": a - e if a is not None and e is not None else None,
             "evidence": d.evidence, "history": d.history or [], "order_id": d.order_id, "created_at": d.created_at.isoformat(), "reference": f"R-{d.id:04d}", "source": source(d), "automation_run": (d.evidence or {}).get("automation_run"), "confidence": (d.evidence or {}).get("confidence"), "implementation": STAGE[d.status], "life": life(d), "condition": condition(d), "updates": (d.evidence or {}).get("updates") or [], "outcome": outcome(o),
-            "overdue": bool(d.due_date and d.due_date < date.today() and d.status in ("approved", "in_progress")), "next": moves(d)}
+            "saving": savings.view(d), "period_text": savings.period_text((d.evidence or {}).get("period")), "overdue": bool(d.due_date and d.due_date < bizcal.today() and d.status in ("approved", "in_progress")), "next": moves(d)}
 
 
 def move(db: Session, d: Decision, status: str, actor: str, reason: str | None, owner=None, due_date=None, actual_saving=None) -> dict:
@@ -72,9 +73,9 @@ def move(db: Session, d: Decision, status: str, actor: str, reason: str | None, 
     d.status, d.owner, d.due_date = status, owner or d.owner, due_date or d.due_date
     o = db.get(DecisionOutcome, d.id) or DecisionOutcome(decision_id=d.id)
     if status == "in_progress":
-        o.started_on = o.started_on or date.today()
+        o.started_on = o.started_on or bizcal.today()
     if status == "completed":
-        o.completed_on = date.today()
+        o.completed_on = bizcal.today()
     if status in ("in_progress", "completed"):
         db.add(o)
     d.history = [*(d.history or []), {"at": datetime.now(timezone.utc).isoformat(timespec="minutes"), "status": status, "by": actor, "reason": reason}]
@@ -90,8 +91,8 @@ def overview(db: Session, hide: tuple = ()) -> dict:
     ds = [view(d, outs.get(d.id)) for d in db.scalars(select(Decision).where(Decision.category.not_in(hide) if hide else Decision.id > 0).order_by(Decision.id.desc()).limit(500))]
     done = [d for d in ds if d["status"] == "completed"]
     cmp = [d for d in done if d["expected_saving"] is not None]
-    live = [d for d in ds if d["status"] in ("approved", "in_progress") and d["expected_saving"] is not None]
-    return {"items": ds, "stats": {"awaiting": sum(d["status"] in ("proposed", "deferred", "needs_analysis") for d in ds), "expected_open": sum(d["expected_saving"] for d in live),
+    live = [d for d in ds if d["status"] in ("approved", "in_progress") and d["saving"]["per_year"] is not None]
+    return {"items": ds, "stats": {"awaiting": sum(d["status"] in ("proposed", "deferred", "needs_analysis") for d in ds), "expected_open": sum(d["saving"]["per_year"] for d in live),
             "realised": sum(d["actual_saving"] for d in done) if done else None, "completed": len(done), "implementing": sum(d["status"] == "in_progress" for d in ds), "overdue": sum(d["overdue"] for d in ds), "co2_realised_kg": sum(v) if (v := [d["outcome"]["actual_co2_kg"] for d in done if d["outcome"]["actual_co2_kg"] is not None]) else None,
             "expected_of_completed": sum(d["expected_saving"] for d in cmp) if cmp else None,
             "success_rate": sum(d["actual_saving"] >= 0.8 * d["expected_saving"] for d in cmp) / len(cmp) if cmp else None},
@@ -103,7 +104,7 @@ def record(db: Session, d: Decision, actor: str, *, started_on=None, expected_co
     """Facts about the implementation. An actual saving can be corrected after closing, but the change stays in the history."""
     if d.status not in ("approved", "in_progress", "completed"):
         raise ApiError(409, "not_approved", "Only an approved decision can have results.")
-    if started_on and started_on > date.today():
+    if started_on and started_on > bizcal.today():
         raise ApiError(422, "future", "The start date cannot be in the future.")
     if measured_from and measured_to and measured_from > measured_to:
         raise ApiError(422, "bad_dates", "The measuring period ends before it starts.")

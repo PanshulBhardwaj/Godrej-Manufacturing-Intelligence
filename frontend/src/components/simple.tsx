@@ -1,14 +1,15 @@
-import { Component, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Component, PointerEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Check, ChevronDown, CircleDashed, Clock, Eye, IndianRupee, Package, ShieldCheck, Square, TriangleAlert, Volume2, Wrench } from 'lucide-react'
 import { useApp } from '../ctx'
 import { usePrefs, useWords, Word } from '../prefs'
 import { useFetch } from '../lib'
+import { C } from '../theme'
 
 export type Light = 'good' | 'watch' | 'help' | 'none'
-const L: Record<Light, [any, string, string]> = { good: [Check, 'bg-good text-[#04210f]', 'text-good'], watch: [Eye, 'bg-warn text-[#2a1a00]', 'text-warn'], help: [TriangleAlert, 'bg-bad text-[#330603]', 'text-bad'], none: [CircleDashed, 'bg-white/20 text-ink', 'text-muted'] }
+const L: Record<Light, [any, string, string]> = { good: [Check, 'border border-good/35 bg-good/5 text-good', 'text-good'], watch: [Eye, 'border border-warn/35 bg-warn/5 text-warn', 'text-warn'], help: [TriangleAlert, 'border border-bad/35 bg-bad/5 text-bad', 'text-bad'], none: [CircleDashed, 'border border-brand/25 text-muted', 'text-muted'] }
 /** Colour, shape and word together, so nobody has to rely on the colour alone. */
-export const Lamp = ({ l, big }: { l: Light; big?: boolean }) => { const [I, c] = L[l]; return <span aria-hidden className={`grid place-items-center rounded-full shrink-0 ${c} ${big ? 'h-14 w-14' : 'h-9 w-9'}`} style={{ boxShadow: 'inset 0 1px 0 rgb(255 255 255 / .55), 0 4px 14px -6px rgb(0 0 0 / .7)' }}><I size={big ? 28 : 18} strokeWidth={2.6} /></span> }
+export const Lamp = ({ l, big }: { l: Light; big?: boolean }) => { const [I, c] = L[l]; return <span aria-hidden className={`grid place-items-center rounded-full shrink-0 ${c} ${big ? 'h-14 w-14' : 'h-9 w-9'}`} ><I size={big ? 26 : 17} strokeWidth={1.8} /></span> }
 export const LampWord = ({ l }: { l: Light }) => { const { t } = useWords(); return <span className={`font-medium ${L[l][2]}`}>{t(l)}</span> }
 export const AREA: Record<string, any> = { delivery: Clock, quality: ShieldCheck, machines: Wrench, cost: IndianRupee, output: Package }
 
@@ -29,13 +30,13 @@ export function Listen({ text }: { text: string[] }) {
 }
 
 /** A picture of "14 of every 100". Counting dots needs no arithmetic. */
-export function Dots({ n, per, color = '#ff7a70', label }: { n: number; per: number; color?: string; label: string }) {
+export function Dots({ n, per, color = C.bad, label }: { n: number; per: number; color?: string; label: string }) {
   const cols = per === 1000 ? 40 : 10, rows = per / cols, hit = Math.round(n), s = per === 1000 ? 8 : 20, r = per === 1000 ? 2.9 : 7.6
-  return <svg viewBox={`0 0 ${cols * s} ${rows * s}`} role="img" aria-label={label} className="w-full h-auto">{Array.from({ length: per }, (_, i) => <circle key={i} cx={(i % cols) * s + s / 2} cy={Math.floor(i / cols) * s + s / 2} r={r} fill={i < hit ? color : 'rgb(255 255 255 / .17)'} />)}</svg>
+  return <svg viewBox={`0 0 ${cols * s} ${rows * s}`} role="img" aria-label={label} className="w-full h-auto">{Array.from({ length: per }, (_, i) => <circle key={i} cx={(i % cols) * s + s / 2} cy={Math.floor(i / cols) * s + s / 2} r={r} fill={i < hit ? color : C.track} />)}</svg>
 }
 
 export const Bar = ({ label, share, strong, right }: { label: ReactNode; share: number; strong?: string; right?: ReactNode }) => <div><div className="flex justify-between gap-4 text-[1.0625rem]"><span className="text-ink">{label}</span><span className="text-soft tabular-nums whitespace-nowrap">{right}</span></div>
-  <div className="mt-1.5 h-3 rounded-full bg-white/10 overflow-hidden"><div className={`h-full rounded-full ${strong ?? 'bg-gradient-to-b from-[#a994ff] to-[#7c5cff]'}`} style={{ width: `${Math.max(1.5, Math.min(100, share))}%` }} /></div></div>
+  <div className="mt-1.5 h-3 rounded-full bg-brand/10 overflow-hidden"><div className={`h-full rounded-full ${strong ?? 'bg-brand'}`} style={{ width: `${Math.max(1.5, Math.min(100, share))}%` }} /></div></div>
 
 /** Pages that are mostly figures start with one or two sentences in the simple view. Everything else stays one press away. */
 const HEAVY: Record<string, string | null> = { '/rankings': 'rankings', '/products': 'products', '/root-cause': 'root-cause', '/demand': 'demand', '/manpower': 'manpower', '/profit': 'profit' }
@@ -45,16 +46,20 @@ export function Short({ children }: { children: ReactNode }) {
   useEffect(() => setOpen(new URLSearchParams(search).has('details') || /tab=/.test(search)), [pathname])
   const on = view === 'simple' && !!key, d = useFetch<any>(on && datasetId ? `/api/simple/page/${key}?dataset_id=${datasetId}&lang=${lang}` : null)
   if (!on) return <>{children}</>
-  return <><PlainTitle /><section aria-label={t('in_short')} className="glass rounded-[1.75rem] p-6 md:p-8 max-w-4xl">
-    {d.error ? <p className="text-soft">{d.error}</p> : !d.data ? <p className="text-muted" role="status">…</p> : <ul className="space-y-3">{d.data.lines.map((x: string, i: number) => <li key={x} className={i ? 'text-lg text-soft' : 'font-display text-[1.7rem] md:text-[2rem] leading-snug text-ink'}>{x}</li>)}</ul>}
-    <div className="mt-6 flex flex-wrap gap-3"><button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="press rounded-full bg-white text-black font-medium px-6 py-3 inline-flex items-center gap-2 cursor-pointer">{t(open ? 'hide' : 'details')}<ChevronDown size={18} className={`transition-transform ${open ? 'rotate-180' : ''}`} /></button>{d.data && <Listen text={d.data.lines} />}</div>
+  if (key === 'rankings') return <><PlainTitle /><Compare /><div className="mt-5 flex flex-wrap items-center gap-3"><button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="press rounded-xl outline-btn font-medium px-6 py-3 inline-flex items-center gap-2 cursor-pointer">{t(open ? 'hide' : 'details')}<ChevronDown size={18} className={`transition-transform ${open ? 'rotate-180' : ''}`} /></button>{d.data && <Listen text={d.data.lines} />}{lang === 'hi' && <p className="text-sm text-muted">{t('en_only')}</p>}</div>{open && <div className="mt-8 again">{children}</div>}</>
+  return <><PlainTitle /><section aria-label={t('in_short')} className="glass rounded-panel p-6 md:p-7">
+    {d.error ? <p className="text-soft">{d.error}</p> : !d.data ? <p className="text-muted" role="status">…</p> : <ul className="space-y-3">{d.data.lines.map((x: string, i: number) => <li key={x} className={i ? 'text-lg text-soft' : 'font-display text-lead text-ink'}>{x}</li>)}</ul>}
+    <div className="mt-6 flex flex-wrap gap-3"><button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="press rounded-xl solid font-medium px-6 py-3 inline-flex items-center gap-2 cursor-pointer">{t(open ? 'hide' : 'details')}<ChevronDown size={18} className={`transition-transform ${open ? 'rotate-180' : ''}`} /></button>{d.data && <Listen text={d.data.lines} />}</div>
     {lang === 'hi' && <p className="text-sm text-muted mt-4">{t('en_only')}</p>}</section>
-    {open && <div className="mt-8">{children}</div>}</>
+    {open && <div className="mt-8 again">{children}</div>}</>
 }
 import { PLACES } from '../prefs'
+import Compare from './compare'
+import { Chromatic, Lens } from './glass'
+import { PageTitle } from './page'
 export function PlainTitle() {
   const { pathname } = useLocation(), { lang } = useWords(), p = PLACES.find(([to]) => to === pathname)
-  return p ? <h1 className="font-display text-[2rem] md:text-[2.6rem] leading-tight text-ink mb-5">{lang === 'hi' ? p[3] : p[2]}</h1> : null
+  return p ? <PageTitle>{lang === 'hi' ? p[3] : p[2]}</PageTitle> : null
 }
 
 export const Back = ({ to, children }: { to: string; children?: ReactNode }) => { const { t } = useWords(); return <Link to={to} className="press inline-flex items-center gap-1 text-accent py-2 pr-3 mb-2 text-lg">‹ {children ?? t('back')}</Link> }
@@ -65,27 +70,32 @@ export class Safe extends Component<{ children: ReactNode; at: string }, { bad: 
   state = { bad: false }
   static getDerivedStateFromError() { return { bad: true } }
   componentDidUpdate(p: { at: string }) { if (p.at !== this.props.at && this.state.bad) this.setState({ bad: false }) }
-  render() { return this.state.bad ? <div role="alert" className="glass rounded-[1.75rem] p-8 max-w-xl mx-auto text-center"><p className="font-display text-[1.7rem] text-ink">This page could not be shown.</p><p className="text-soft mt-2">Your records are safe. Try again, or choose another page.</p><button type="button" onClick={() => location.reload()} className="press rounded-full bg-white text-black font-medium px-6 py-3 mt-5 cursor-pointer">Try again</button></div> : this.props.children }
+  render() { return this.state.bad ? <div role="alert" className="glass rounded-panel p-8 max-w-xl mx-auto text-center"><p className="font-display text-section text-ink">This page could not be shown.</p><p className="text-soft mt-2">Your records are safe. Try again, or choose another page.</p><button type="button" onClick={() => location.reload()} className="press rounded-xl solid font-medium px-6 py-3 mt-5 cursor-pointer">Try again</button></div> : this.props.children }
 }
 
-/** The menu. One solid piece of glass marks the open page and slides to the next one. */
-export function SlideNav({ tabs, on, className, item }: { tabs: { to: string; label: string; I: any; dot?: boolean }[]; on: string; className: string; item: string }) {
-  const nav = useRef<HTMLElement>(null), [at, setAt] = useState<{ x: number; y: number; w: number; h: number } | null>(null), [ready, setReady] = useState(false)
+/** The menu. One piece of ivory marks the open page and moves to the next one. */
+export function SlideNav({ tabs, on, className, item, mark }: { mark?: string; tabs: { to: string; label: string; I?: any; dot?: string }[]; on: string; className: string; item: string }) {
+  const nav = useRef<HTMLElement>(null), glass = useRef<HTMLSpanElement>(null), lens = useRef<Lens | null>(null), was = useRef(''), back = useRef(() => {})
   useLayoutEffect(() => {
-    const find = () => { const a = nav.current?.querySelector<HTMLElement>('[aria-current=page]'); setAt(a && a.offsetWidth ? { x: a.offsetLeft, y: a.offsetTop, w: a.offsetWidth, h: a.offsetHeight } : null) }
+    const l = lens.current ??= new Lens(glass.current!)
+    const find = back.current = () => { const a = nav.current?.querySelector<HTMLElement>('[aria-current=page]'); l.go(a?.offsetWidth ? { x: a.offsetLeft, y: a.offsetTop, w: a.offsetWidth, h: a.offsetHeight } : null, was.current === on); was.current = on }
     find()
     const o = new ResizeObserver(find); if (nav.current) { o.observe(nav.current); nav.current.querySelectorAll('a').forEach(a => o.observe(a)) }
     return () => o.disconnect()
   }, [on, tabs.map(t => t.label).join()])
-  useEffect(() => { if (at && !ready) { const f = requestAnimationFrame(() => setReady(true)); return () => cancelAnimationFrame(f) } }, [at, ready])      // no slide on the very first paint
-  return <nav ref={nav} aria-label="Main" className={className}>{at && <span aria-hidden data-lens className={`solid absolute left-0 top-0 rounded-[1.5rem] ${ready ? 'slide' : ''}`} style={{ width: at.w, height: at.h, transform: `translate(${at.x}px, ${at.y}px)` }} />}
-    {tabs.map(({ to, label, I, dot }) => <Link key={to} to={to} aria-current={on === to ? 'page' : undefined} className={`relative z-10 flex items-center transition-colors duration-300 ${item} ${on === to ? 'text-black font-medium' : 'text-soft hover:text-ink'}`}><I size={20} aria-hidden /><span className="truncate max-w-full">{label}</span>{dot && <span className="h-2.5 w-2.5 rounded-full bg-warn absolute top-1.5 right-2" aria-hidden />}</Link>)}</nav>
+  useEffect(() => () => lens.current?.stop(), [])
+  // With a mouse the lens leaves when the button goes down, before the new page is built. If the click does not follow, it comes back.
+  const leave = (e: PointerEvent<HTMLElement>) => {
+    const a = (e.target as HTMLElement).closest('a'); if (!a || e.button || e.pointerType !== 'mouse' || e.ctrlKey || e.metaKey || e.shiftKey) return
+    lens.current?.go({ x: a.offsetLeft, y: a.offsetTop, w: a.offsetWidth, h: a.offsetHeight }); const end = new AbortController(), over = () => { end.abort(); setTimeout(() => back.current(), 60) }; addEventListener('pointerup', over, { signal: end.signal }); addEventListener('pointercancel', over, { signal: end.signal })      // cancelled when a drag begins
+  }
+  return <nav ref={nav} aria-label="Main" data-tour={mark} className={className} onPointerDown={leave}><span ref={glass} aria-hidden data-lens className="lens-glass absolute left-0 top-0 rounded-full pointer-events-none" />
+    {tabs.map(({ to, label, I, dot }) => <Link key={to} to={to} aria-current={on === to ? 'page' : undefined} className={`press relative isolate z-10 flex items-center rounded-full ${item} ${on === to ? 'text-brand font-semibold' : 'text-soft font-medium hover:text-ink hover:bg-brand/5'}`}>{to === '/home' && <Chromatic on />}{I && <I size={20} strokeWidth={1.7} aria-hidden />}<span className="truncate max-w-full">{label}</span>{dot && <span className={`text-xs tabular-nums ${I ? 'absolute top-0.5 right-1.5' : ''} ${on === to ? 'text-brand' : 'text-warn'}`}><span aria-hidden>{dot}</span></span>}</Link>)}</nav>
 }
 
-/** The page slides in from the side you are moving to. */
-export function Glide({ order, children }: { order: number; children: ReactNode }) {
-  const { pathname } = useLocation(), last = useRef({ path: pathname, order, dir: 0 })
-  if (last.current.path !== pathname) last.current = { path: pathname, order, dir: order !== last.current.order ? Math.sign(order - last.current.order) : pathname.length >= last.current.path.length ? 1 : -1 }
-  const d = last.current.dir
-  return <div key={pathname} className={d ? 'glide' : undefined} style={{ '--from': `${d * 56}px` } as any}>{children}</div>
+/** A new page appears softly. The first one is simply there. */
+export function Glide({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation(), first = useRef(pathname), moved = useRef(false)
+  if (first.current !== pathname) moved.current = true
+  return <div key={pathname} className={moved.current ? 'glide' : undefined}>{children}</div>
 }

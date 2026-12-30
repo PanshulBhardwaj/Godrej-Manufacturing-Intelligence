@@ -8,7 +8,7 @@ const Check = ({ on, set, children, disabled }: any) => <label className={`flex 
 
 function NewKey({ k, close }: { k: { name: string; key: string }; close: () => void }) {
   const [done, setDone] = useState(false)
-  return <div className="rounded-2xl border border-white/40 p-4 mb-4"><p className="text-sm text-ink">Access key for {k.name}. It is shown only now, so copy it and hand it over privately.</p>
+  return <div className="rounded-2xl border border-brand/40 p-4 mb-4"><p className="text-sm text-ink">Access key for {k.name}. It is shown only now, so copy it and hand it over privately.</p>
     <code className="block mt-2 text-sm text-soft break-all">{k.key}</code>
     <div className="flex gap-2 mt-3"><Btn onClick={() => navigator.clipboard?.writeText(k.key).then(() => setDone(true))}>{done ? 'Copied' : 'Copy key'}</Btn><Btn kind="ghost" onClick={close}>Done</Btn></div></div>
 }
@@ -32,7 +32,7 @@ export default function AccessSettings() {
     <Card title="People and access" action={<Badge tone={p.enabled ? 'green' : 'slate'}>{p.enabled ? 'Sign-in required' : 'Open'}</Badge>}>
       <p className="text-sm text-soft mb-4">{p.enabled ? 'Everyone signs in with a password or their own key, and sees only what their role allows. The server checks this on every request.' : 'Anyone who can open this app sees everything. Add an Administrator for yourself first, then require sign-in.'}</p>
       {key && <NewKey k={key} close={() => setK(null)} />}
-      {us.data.length > 0 && <div className="overflow-x-auto"><table className="w-full"><thead><tr><th>Name</th><th>Role</th><th>Plants</th><th>Last seen</th><th /></tr></thead><tbody>{us.data.map(u => <Fragment key={u.id}><tr className={u.active ? '' : 'opacity-60'}>
+      {us.data.length > 0 && <div className="overflow-x-auto"><table className="w-full"><thead><tr><th>Name</th><th>Role</th><th>Plants</th><th>Last Seen</th><th /></tr></thead><tbody>{us.data.map(u => <Fragment key={u.id}><tr className={u.active ? '' : 'opacity-60'}>
         <td className="font-medium">{u.name}</td><td>{u.role}</td><td>{p.roles[u.role].all_plants ? 'All' : u.plant_ids.map(name).join(', ')}</td><td>{u.active ? when(u.last_seen) : 'Switched off'}</td>
         <td className="text-right whitespace-nowrap space-x-2"><Btn kind="ghost" expanded={edit?.id === u.id} onClick={() => setEdit(edit?.id === u.id ? null : { id: u.id, pw: '', all: !u.datasets, ds: u.datasets ?? [] })}>Password and data</Btn><Btn kind="ghost" onClick={() => act(() => api(`/api/access/users/${u.id}`, { method: 'PATCH', body: { new_key: true } })).then(x => x && setK({ name: u.name, key: x.access_key }))}>New key</Btn>
           <Btn kind="ghost" onClick={() => act(() => api(`/api/access/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } }), u.active ? 'Switched off. The key no longer works.' : 'Switched on.')}>{u.active ? 'Switch off' : 'Switch on'}</Btn></td></tr>
@@ -47,20 +47,21 @@ export default function AccessSettings() {
       <div className="mt-5 pt-4 border-t border-line flex flex-wrap items-center gap-3"><Btn kind={p.enabled ? 'danger' : 'primary'} disabled={!p.enabled && !us.data.some(u => u.active && u.role === 'Administrator')}
         onClick={() => (p.enabled || confirm('From now on everyone must sign in, including you. Have you copied your Administrator key?')) && save({ enabled: !p.enabled }, p.enabled ? 'Sign-in is off.' : 'Sign-in is on.').then(() => location.reload())}>{p.enabled ? 'Stop requiring sign-in' : 'Require sign-in'}</Btn>
         <span className="text-xs text-muted">{p.enabled ? '' : 'Needs at least one active Administrator, so nobody is locked out.'}</span></div>
+      <div className="mt-4"><Check on={p.two_person} disabled={!p.enabled} set={(on: boolean) => save({ two_person: on })}>Two-person rule: whoever makes a proposal cannot approve it{!p.enabled && ' (needs sign-in)'}</Check></div>
     </Card>
 
     <Card title="What each role may see and do">
       <Select aria-label="Role" value={role} onChange={e => setRole(e.target.value)}>{Object.keys(p.roles).map(x => <option key={x}>{x}</option>)}</Select>
       {role === 'Administrator' && <p className="text-sm text-muted mt-3">The Administrator role always has everything, so the rules can be repaired.</p>}
       <div className="grid sm:grid-cols-2 gap-x-8 mt-3">
-        <div><h3 className="text-sm font-medium text-ink mb-1">May see</h3>{Object.entries<string>(pol.data.data).map(([k, l]) => <Check key={k} disabled={role === 'Administrator'} on={r.data.includes(k)} set={(on: boolean) => saveRole({ data: flip(r.data, k, on) })}>{l}</Check>)}
+        <div><h3 className="text-sm font-medium text-ink mb-1">May See</h3>{Object.entries<string>(pol.data.data).map(([k, l]) => <Check key={k} disabled={role === 'Administrator'} on={r.data.includes(k)} set={(on: boolean) => saveRole({ data: flip(r.data, k, on) })}>{l}</Check>)}
           <Check disabled={role === 'Administrator'} on={!r.all_plants} set={(on: boolean) => saveRole({ all_plants: !on })}>Only the plants assigned to the person</Check></div>
-        <div><h3 className="text-sm font-medium text-ink mb-1">May do</h3>{Object.entries<string>(pol.data.actions).map(([k, l]) => <Check key={k} disabled={role === 'Administrator' || k === 'admin'} on={r.actions.includes(k)} set={(on: boolean) => saveRole({ actions: flip(r.actions, k, on) })}>{l}</Check>)}</div></div>
+        <div><h3 className="text-sm font-medium text-ink mb-1">May Do</h3>{Object.entries<string>(pol.data.actions).map(([k, l]) => <Check key={k} disabled={role === 'Administrator' || k === 'admin'} on={r.actions.includes(k)} set={(on: boolean) => saveRole({ actions: flip(r.actions, k, on) })}>{l}</Check>)}</div></div>
       {(r.actions.includes('approve_orders') || r.actions.includes('approve_decisions')) && role !== 'Administrator' && <div className="mt-3 max-w-xs"><Field id="lim" label="May approve up to (₹, empty = no limit)"><Input id="lim" key={role} type="number" min={0} defaultValue={r.approval_limit ?? ''} onBlur={e => { const v = e.target.value === '' ? null : Number(e.target.value); if (v !== r.approval_limit) saveRole({ approval_limit: v }) }} /></Field></div>}
     </Card>
 
     <Card title="Question rules">
-      <h3 className="text-sm font-medium text-ink">Subjects people may ask about</h3>
+      <h3 className="text-sm font-medium text-ink">Subjects People May Ask About</h3>
       <div className="mt-1">{Object.entries<string>(pol.data.domains).map(([k, l]) => <Check key={k} on={p.domains[k]} set={(on: boolean) => save({ domains: { ...p.domains, [k]: on } })}>{l}</Check>)}</div>
       <details className="mt-4"><summary className="text-sm font-medium text-ink cursor-pointer">Analyses a question can start ({pol.data.tools.length - p.tools_off.length} of {pol.data.tools.length} on)</summary>
         <div className="mt-2 grid sm:grid-cols-2 gap-x-8">{pol.data.tools.map((t: any) => <Check key={t.name} on={!p.tools_off.includes(t.name)} set={(on: boolean) => save({ tools_off: flip(p.tools_off, t.name, !on) })}><span className="text-ink">{t.agent}</span><span className="block text-xs text-muted">{t.what}</span></Check>)}</div></details>

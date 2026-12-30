@@ -1,0 +1,8 @@
+{
+  "page": "#E4E7EA", "marble": "#E4E7EA", "track": "#E6EBF1", "surface": "#FFFFFF", "surface2": "#F7F9FB", "raised": "#FFFFFF",
+  "ink": "#152236", "soft": "#33435A", "muted": "#435269", "dim": "#4A586D", "off": "#A3ABB6",
+  "brand": "#183B63", "onbrand": "#FFFFFF", "accent": "#1F5793", "edge": "#DCE3EB",
+  "copper": "#B8683A", "silver": "#7F8B9B", "stone": "#A9B4C1", "grid": "#E3E8EE",
+  "good": "#06664A", "warn": "#7C4905", "high": "#8F380D", "bad": "#A61E15", "info": "#1F5793",
+  "goodsoft": "#ECF8F2", "warnsoft": "#FFF7E6", "badsoft": "#FFF1F0", "bluesoft": "#EDF4FC"
+}

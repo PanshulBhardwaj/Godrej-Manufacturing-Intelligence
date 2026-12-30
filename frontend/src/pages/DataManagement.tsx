@@ -8,6 +8,7 @@ import { useSearchParams } from 'react-router-dom'
 import { usePrefs } from '../prefs'
 import { Back } from '../components/simple'
 import { api, download, fmt, useFetch } from '../lib'
+import { PageTitle } from '../components/page'
 
 const LEVEL: Record<string, 'green' | 'amber' | 'red'> = { high: 'green', review: 'amber', low: 'red' }
 
@@ -53,7 +54,7 @@ function Wizard({ onDone }: { onDone: () => void }) {
   if (done) return (
     <Card><div className="flex items-start gap-3"><CheckCircle2 className="text-good mt-0.5" />
       <div><div className="font-semibold text-ink">Import complete</div>
-        <p className="text-sm text-soft mt-1">{fmt(done.imported)} records imported{done.appended_to_existing ? ' into the existing dataset' : ''}; {fmt(done.skipped)} rows were skipped. Select the dataset in the header to analyse it. The plant and profit reports are being refreshed; see <a className="text-accent underline" href="/automations">Automations</a>.</p>
+        <p className="text-sm text-soft mt-1">{fmt(done.imported)} records imported{done.appended_to_existing ? ' into the existing dataset' : ''}; {fmt(done.skipped)} rows were skipped. Select the dataset in the header to analyse it. The plant and profit reports are being refreshed; see <a className="link" href="/automations">Automations</a>.</p>
         <Btn kind="ghost" onClick={() => { setPv(null); setVal(null); setDone(null); setMap({}); setOpts(o => ({ ...o, name: '', append: '' })) }}>Upload another file</Btn></div></div></Card>)
 
   return (
@@ -78,9 +79,9 @@ function Wizard({ onDone }: { onDone: () => void }) {
           <div className="text-xs text-muted mb-2">{fmt(pv.row_count)} rows · first 15 shown</div>
           <div className="overflow-x-auto border border-line rounded-xl max-h-64"><table className="w-full"><thead><tr>{pv.columns.map((c: string) => <th key={c}>{c}</th>)}</tr></thead>
             <tbody>{pv.preview_rows.map((r: any, i: number) => <tr key={i}>{pv.columns.map((c: string) => <td key={c} className="whitespace-nowrap">{r[c] ?? ''}</td>)}</tr>)}</tbody></table></div>
-          <h3 className="font-medium text-sm mt-5 mb-2">Match your columns to the standard fields</h3>
+          <h3 className="font-medium text-sm mt-5 mb-2">Match Your Columns to the Standard Fields</h3>
           <p className="text-xs text-muted mb-2">Confident matches are filled in. Uncertain ones are shown as “suggested” and are NOT used until you pick them. Review everything before validating.</p>
-          <table className="w-full"><thead><tr><th>Standard field</th><th>Your column</th><th>Match</th></tr></thead><tbody>
+          <table className="w-full"><thead><tr><th>Standard Field</th><th>Your Column</th><th>Match</th></tr></thead><tbody>
             {pv.fields.map((f: any) => { const s = pv.suggestions[f.key]; return (
               <tr key={f.key}><td>{f.label}{f.required && <span className="text-bad"> *</span>}</td>
                 <td><Select value={map[f.key] || ''} onChange={e => { const m = { ...map }; if (e.target.value) m[f.key] = e.target.value; else delete m[f.key]; setMap(m); setVal(null) }}>
@@ -97,7 +98,7 @@ function Wizard({ onDone }: { onDone: () => void }) {
         {simple && !val && !err && pv.fields.every((f: any) => !f.required || map[f.key]) && <Spinner label="Checking your file…" />}
         {val && <Card title={simple ? '3. Result of the check' : '3 · Validation results'}>
           {val.blocking?.length > 0 && <ErrorBox message={val.blocking.join(' ')} />}
-          {simple && val.counts?.total_rows != null && <p className="font-display text-[1.6rem] leading-snug text-ink mb-4">{val.counts.rows_added_up ? `${fmt(val.counts.valid_rows)} daily figures are ready.` : `${fmt(val.counts.valid_rows)} of ${fmt(val.counts.total_rows)} rows are ready.`}</p>}
+          {simple && val.counts?.total_rows != null && <p className="font-display text-section text-ink mb-4">{val.counts.rows_added_up ? `${fmt(val.counts.valid_rows)} daily figures are ready.` : `${fmt(val.counts.valid_rows)} of ${fmt(val.counts.total_rows)} rows are ready.`}</p>}
           {val.questions?.length > 0 && <div className="rounded-2xl border border-warn/40 p-4 mb-4"><h3 className="text-sm font-medium text-ink">{wait.length ? `${wait.length} ${wait.length === 1 ? 'question needs' : 'questions need'} your answer` : 'Your answers'}</h3><p className="text-xs text-muted mb-1">These change what the figures mean, so the app does not decide. The results below already use your answers.</p>
             <ul className="divide-y divide-line">{val.questions.map((q: any) => <li key={q.id} className="py-3"><p className={simple ? 'text-[1.0625rem] text-ink' : 'text-sm text-soft'}>{q.what}{q.rows.length > 0 && <span className="text-muted"> Rows {q.rows.slice(0, 5).join(', ')}{q.count > 5 ? ' and more' : ''}.</span>}</p>
               <div className="flex flex-wrap gap-2 mt-2" role="group" aria-label="Answer">{(['yes', 'no'] as const).map(v => <button key={v} aria-pressed={q.answer === v} disabled={busy} onClick={() => answer(q.id, v)} className={`text-left text-sm rounded-xl border px-3 py-2 cursor-pointer disabled:opacity-60 ${q.answer === v ? 'border-accent bg-accent/15 text-ink' : 'border-line text-soft hover:border-accent'}`}>{q[v]}{!q.answer && q.suggest === v && <span className="text-xs text-muted"> (suggested)</span>}</button>)}</div>{!q.must && !q.answer && <p className="text-xs text-muted mt-1">Without an answer: {q.no.charAt(0).toLowerCase() + q.no.slice(1)}.</p>}</li>)}</ul></div>}
@@ -147,14 +148,14 @@ export default function DataManagement() {
   const [params] = useSearchParams(), [tab, setTab] = useState(({ reasons: 'Stoppages, orders, quality', business: 'Sales, stock and readings' } as any)[params.get('tab') ?? ''] ?? 'Production data'), simple = usePrefs().view === 'simple', only = simple && !!params.get('tab'), [n, setN] = useState(0)
   return (
     <div>
-      {only && <Back to="/add" />}<h1 className="font-display text-[2rem] leading-tight text-ink mb-4">{simple ? 'Add your records' : 'Data Management'}</h1>
+      {only && <Back to="/add" />}<PageTitle />
       {!only && <Tabs tabs={['Production data', 'Stoppages, orders, quality', 'Sales, stock and readings', 'Versions', 'Datasets', 'Data quality', 'Upload history']} value={tab} onChange={setTab} />}
       {tab === 'Sales, stock and readings' && <BusinessData first={params.get('tab') === 'business' ? params.get('kind') ?? undefined : undefined} onDone={() => { refreshDatasets(); up.reload() }} />}
       {tab === 'Stoppages, orders, quality' && <><BusinessData group="reasons" first={['downtime', 'deliveries', 'inspections'].includes(params.get('kind') ?? '') ? params.get('kind')! : undefined} onDone={() => { refreshDatasets(); up.reload(); setN(n + 1) }} /><ImportHistory stamp={n} /></>}
       {tab === 'Versions' && <Versions />}
       {tab === 'Production data' && <Wizard onDone={() => { refreshDatasets(); up.reload() }} />}
       {tab === 'Datasets' && <Card><table className="w-full"><thead><tr><th>Name</th><th>Type</th><th>Source</th><th>Records</th><th>Period</th><th>Created</th><th></th></tr></thead>
-        <tbody>{datasets.map(d => <tr key={d.id}><td className="font-medium">{d.name}</td><td><Badge tone={d.data_type === 'simulated' ? 'amber' : 'green'}>{d.data_type}</Badge></td><td>{d.source}</td><td>{fmt(d.record_count)}</td><td>{d.date_min} → {d.date_max}</td>
+        <tbody>{datasets.map(d => <tr key={d.id}><td className="font-medium">{d.name}</td><td><Badge tone={d.data_type === 'simulated' ? 'slate' : 'green'}>{d.data_type}</Badge></td><td>{d.source}</td><td>{fmt(d.record_count)}</td><td>{d.date_min} → {d.date_max}</td>
           <td className="text-muted">{d.created_at?.slice(0, 10)}</td><td>{d.id === datasetId ? <Badge tone="navy">In use</Badge> : <Btn kind="ghost" onClick={() => setDatasetId(d.id)}>Analyse this</Btn>}</td></tr>)}</tbody></table></Card>}
       {tab === 'Data quality' && <DatasetQuality />}
       {tab === 'Upload history' && <Card>{up.loading ? <Spinner /> : up.error ? <ErrorBox message={up.error} /> : !up.data?.length ? <p className="text-sm text-muted">No files uploaded yet. The demo datasets were generated by the seed script.</p> :

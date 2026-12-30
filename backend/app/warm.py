@@ -27,6 +27,7 @@ def first():
     f = lambda: Filters(ds, scope=who.plants, hide=who.hide)
     g = rc.F(ds, scope=who.plants, data=who.data)
     yield a.simple_home, {"lang": "en", "f": f()}, who
+    yield a.simple_first_page, {"lang": "en", "f": f()}, who
     if city:
         for p in products:
             yield e.evaluate, {"b": e.AllocateIn(dataset_id=ds, product_id=p, destination_id=city, quantity=50000, start_date=today() + timedelta(1), due_date=today() + timedelta(30))}, who

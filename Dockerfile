@@ -9,7 +9,7 @@ RUN npm run build
 FROM python:3.12-slim
 WORKDIR /srv/backend
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ENVIRONMENT=production LOG_FORMAT=json \
-    AUTO_CREATE_TABLES=false STATIC_DIR=/srv/web UPLOAD_DIR=/data/uploads BACKUP_DIR=/data/backups
+    AUTO_CREATE_TABLES=false AUTO_SEED_DEMO=false STATIC_DIR=/srv/web UPLOAD_DIR=/data/uploads BACKUP_DIR=/data/backups
 COPY backend/requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
 COPY backend/ ./

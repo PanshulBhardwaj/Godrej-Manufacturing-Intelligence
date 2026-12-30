@@ -258,6 +258,22 @@ class OrderAllocation(Base):
     order = relationship("CustomerOrder", back_populates="allocations")
 
 
+class OrderApproval(Base):
+    """One row per approved order. The primary key lets the database itself refuse a second approval of the same order."""
+    __tablename__ = "order_approvals"
+    order_id: Mapped[int] = mapped_column(ForeignKey("customer_orders.id"), primary_key=True, autoincrement=False)
+    actor: Mapped[str | None] = mapped_column(String(120))
+    plan_key: Mapped[str | None] = mapped_column(String(64))
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class CapacityLock(Base):
+    """One row per dataset. Everything that books or releases capacity updates this row first, so bookings happen one after another."""
+    __tablename__ = "capacity_locks"
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), primary_key=True, autoincrement=False)
+    turns: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Decision(Base):
     """Closed loop: recommendation -> human decision -> actual outcome."""
     __tablename__ = "decisions"
@@ -784,3 +800,257 @@ class InvestigationLog(Base):
     status: Mapped[str | None] = mapped_column(String(30))
     text: Mapped[str | None] = mapped_column(Text)
     investigation = relationship("Investigation", back_populates="log")
+
+
+# ================= resources: lines, shifts, calendars, materials, recipes, staff =================
+# Set up per plant by the company. Times are the plant's own local time, without a zone. Nothing here is assumed when it is missing.
+class _Resource:
+    id: Mapped[int] = mapped_column(primary_key=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(80))
+
+
+class ProductionLine(_Resource, Base):
+    __tablename__ = "production_lines"
+    __table_args__ = (Index("ux_line_plant_code", "plant_id", "code", unique=True),)
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(120))
+
+
+class LineProduct(_Resource, Base):
+    """What a line may make, and how fast. A product that is not listed is never put on the line."""
+    __tablename__ = "line_products"
+    __table_args__ = (Index("ux_line_product", "line_id", "product_id", unique=True),)
+    line_id: Mapped[int] = mapped_column(ForeignKey("production_lines.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    units_per_hour: Mapped[float] = mapped_column(Float)
+    efficiency_pct: Mapped[float] = mapped_column(Float, default=100)
+    batch_units: Mapped[int | None] = mapped_column(Integer)
+    can_pause: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class WorkShift(_Resource, Base):
+    __tablename__ = "work_shifts"
+    __table_args__ = (Index("ix_shift_plant", "plant_id"),)
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    line_id: Mapped[int | None] = mapped_column(ForeignKey("production_lines.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    start: Mapped[str] = mapped_column(String(5))
+    end: Mapped[str] = mapped_column(String(5))
+    weekdays: Mapped[str] = mapped_column(String(30), default="Mon Tue Wed Thu Fri Sat")
+    breaks: Mapped[str | None] = mapped_column(String(120))
+    rate_pct: Mapped[float] = mapped_column(Float, default=100)
+    overtime: Mapped[bool] = mapped_column(Boolean, default=False)
+    extra_cost_hour: Mapped[float | None] = mapped_column(Float)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+
+
+class CalendarDay(_Resource, Base):
+    """closed: no work (the whole day, or between two times). open: work on a day that is normally free."""
+    __tablename__ = "calendar_days"
+    __table_args__ = (Index("ix_calendar_dates", "date_from", "date_to"),)
+    plant_id: Mapped[int | None] = mapped_column(ForeignKey("plants.id"))
+    date_from: Mapped[date] = mapped_column(Date)
+    date_to: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(10), default="closed")
+    start: Mapped[str | None] = mapped_column(String(5))
+    end: Mapped[str | None] = mapped_column(String(5))
+    reason: Mapped[str | None] = mapped_column(String(160))
+
+
+class LineStop(_Resource, Base):
+    """Planned maintenance or another stop of one line."""
+    __tablename__ = "line_stops"
+    __table_args__ = (Index("ix_line_stop", "line_id", "starts_at"),)
+    line_id: Mapped[int] = mapped_column(ForeignKey("production_lines.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(20), default="maintenance")
+    reason: Mapped[str | None] = mapped_column(String(160))
+
+
+class Changeover(_Resource, Base):
+    """From one product to another. Empty = any. A to B and B to A are two records."""
+    __tablename__ = "changeovers"
+    line_id: Mapped[int | None] = mapped_column(ForeignKey("production_lines.id"))
+    from_product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
+    to_product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
+    minutes: Mapped[float] = mapped_column(Float)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    note: Mapped[str | None] = mapped_column(String(160))
+
+
+class Material(_Resource, Base):
+    __tablename__ = "materials"
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(160))
+    category: Mapped[str] = mapped_column(String(30), default="raw")       # raw | packaging | consumable | intermediate
+    unit: Mapped[str] = mapped_column(String(10))
+    unit_cost: Mapped[float | None] = mapped_column(Float)
+    supplier: Mapped[str | None] = mapped_column(String(160))
+    lead_days: Mapped[int | None] = mapped_column(Integer)
+
+
+class MaterialPolicy(_Resource, Base):
+    __tablename__ = "material_policies"
+    __table_args__ = (Index("ux_policy", "material_id", "plant_id", unique=True),)
+    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"))
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    safety_stock: Mapped[float] = mapped_column(Float, default=0)
+    reorder_point: Mapped[float | None] = mapped_column(Float)
+
+
+class MaterialLot(_Resource, Base):
+    __tablename__ = "material_lots"
+    __table_args__ = (Index("ix_lot", "dataset_id", "plant_id", "material_id"),)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"))
+    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"))
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    batch: Mapped[str] = mapped_column(String(60), default="")
+    quantity: Mapped[float] = mapped_column(Float)
+    counted_on: Mapped[date] = mapped_column(Date)
+    expires_on: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(12), default="released")    # released | quarantine | blocked
+    location: Mapped[str | None] = mapped_column(String(80))
+
+
+class MaterialIncoming(_Resource, Base):
+    __tablename__ = "material_incoming"
+    __table_args__ = (Index("ix_incoming", "dataset_id", "plant_id", "material_id"),)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"))
+    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"))
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    quantity: Mapped[float] = mapped_column(Float)
+    due_on: Mapped[date] = mapped_column(Date)
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    reference: Mapped[str | None] = mapped_column(String(80))
+
+
+class Recipe(_Resource, Base):
+    """What goes into a product, or into an intermediate material. An approved version is never changed, only ended."""
+    __tablename__ = "recipes"
+    __table_args__ = (Index("ix_recipe_product", "product_id"),)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"))
+    material_id: Mapped[int | None] = mapped_column(ForeignKey("materials.id"))
+    plant_id: Mapped[int | None] = mapped_column(ForeignKey("plants.id"))
+    version: Mapped[str] = mapped_column(String(20))
+    output_quantity: Mapped[float] = mapped_column(Float)
+    output_is: Mapped[str] = mapped_column(String(10), default="made")     # made = before rejects | good = rejects already included
+    status: Mapped[str] = mapped_column(String(10), default="draft")       # draft | approved
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+
+
+class RecipeItem(_Resource, Base):
+    __tablename__ = "recipe_items"
+    __table_args__ = (Index("ix_recipe_item", "recipe_id"),)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipes.id"))
+    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"))
+    quantity: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(10))
+    loss_pct: Mapped[float] = mapped_column(Float, default=0)
+    substitute_id: Mapped[int | None] = mapped_column(ForeignKey("materials.id"))
+
+
+class StaffGroup(_Resource, Base):
+    """People per skill and shift. Groups only: no names."""
+    __tablename__ = "staff_groups"
+    __table_args__ = (Index("ix_staff_plant", "plant_id"),)
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("work_shifts.id"))
+    skill: Mapped[str] = mapped_column(String(60))
+    people: Mapped[int] = mapped_column(Integer)
+    absent: Mapped[int] = mapped_column(Integer, default=0)
+    cost_hour: Mapped[float | None] = mapped_column(Float)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+
+
+class LabourNeed(_Resource, Base):
+    __tablename__ = "labour_needs"
+    __table_args__ = (Index("ix_labour_product", "product_id"),)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    line_id: Mapped[int | None] = mapped_column(ForeignKey("production_lines.id"))
+    skill: Mapped[str] = mapped_column(String(60))
+    people: Mapped[int] = mapped_column(Integer)
+
+
+class ScheduleSlot(Base):
+    """Time on a line that belongs to an approved order. It counts only while the order is approved."""
+    __tablename__ = "schedule_slots"
+    __table_args__ = (Index("ix_slot_line", "line_id", "starts_at"), Index("ix_slot_order", "order_id"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("customer_orders.id"))
+    line_id: Mapped[int] = mapped_column(ForeignKey("production_lines.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("work_shifts.id"))
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    kind: Mapped[str] = mapped_column(String(10), default="make")          # make | changeover
+    units: Mapped[float] = mapped_column(Float, default=0)
+
+
+class MaterialReservation(Base):
+    """Material an approved order uses on one day. It is only set aside: what was really used shows in the next stock count,
+    so a reservation counts until the day of that count."""
+    __tablename__ = "material_reservations"
+    __table_args__ = (Index("ux_material_reservation", "order_id", "plant_id", "material_id", "needed_on", unique=True),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("customer_orders.id"))
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    material_id: Mapped[int] = mapped_column(ForeignKey("materials.id"))
+    recipe_id: Mapped[int | None] = mapped_column(ForeignKey("recipes.id"))
+    quantity: Mapped[float] = mapped_column(Float)
+    needed_on: Mapped[date] = mapped_column(Date)
+
+
+# ================= replay of past orders, and savings checked by finance =================
+class PastOrder(_Resource, Base):
+    """One real decision of the past, as the company recorded it. Used only to compare."""
+    __tablename__ = "past_orders"
+    __table_args__ = (Index("ux_past_order", "dataset_id", "reference", unique=True),)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"))
+    reference: Mapped[str] = mapped_column(String(80))
+    decided_on: Mapped[date] = mapped_column(Date)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    destination_id: Mapped[int] = mapped_column(ForeignKey("destinations.id"))
+    plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    making_cost: Mapped[float | None] = mapped_column(Money)
+    freight_cost: Mapped[float | None] = mapped_column(Money)
+    ready_on: Mapped[date | None] = mapped_column(Date)                    # known only afterwards
+    delivered_on: Mapped[date | None] = mapped_column(Date)                # known only afterwards
+
+
+class ReplayRun(Base):
+    __tablename__ = "replay_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_by: Mapped[str | None] = mapped_column(String(80))
+    settings: Mapped[dict | None] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON)
+
+
+class SavingCheck(Base):
+    """What finance confirmed about a finished decision. The only thing that is ever called a verified saving."""
+    __tablename__ = "saving_checks"
+    decision_id: Mapped[int] = mapped_column(ForeignKey("decisions.id"), primary_key=True, autoincrement=False)
+    baseline_cost: Mapped[float] = mapped_column(Money)
+    actual_cost: Mapped[float] = mapped_column(Money)
+    adjustments: Mapped[float] = mapped_column(Money, default=0)
+    implementation_cost: Mapped[float] = mapped_column(Money, default=0)
+    benefit: Mapped[float] = mapped_column(Money)
+    period_from: Mapped[date] = mapped_column(Date)
+    period_to: Mapped[date] = mapped_column(Date)
+    evidence: Mapped[str] = mapped_column(Text)
+    verified_by: Mapped[str] = mapped_column(String(80))
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+RESOURCE_TABLES = (ProductionLine, LineProduct, WorkShift, CalendarDay, LineStop, Changeover, Material, MaterialPolicy, MaterialLot, MaterialIncoming, Recipe, RecipeItem, StaffGroup, LabourNeed, ScheduleSlot, MaterialReservation, PastOrder, ReplayRun, SavingCheck)

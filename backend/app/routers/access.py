@@ -1,4 +1,6 @@
 """Users, question rules and the security log. Every route here needs the administrator action (see services/access.ROUTES)."""
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -17,7 +19,17 @@ router = APIRouter(prefix="/api", tags=["access and question rules"])
 def me(request: Request, db: Session = Depends(get_db)):
     a = current(request)
     names = {p.id: p.name for p in db.scalars(select(Plant))}
-    return {**a.view(), "pages": ac.pages(a) if a.controlled else list(ac.PAGES), "plant_names": [names[i] for i in a.plants if i in names] if a.plants is not None else None}
+    return {**a.view(), "pages": ac.pages(a) if a.controlled else list(ac.PAGES), "onboarding": ac.tour(db, a.owner), "plant_names": [names[i] for i in a.plants if i in names] if a.plants is not None else None}
+
+
+class TourIn(BaseModel):
+    status: Literal["in_progress", "completed", "skipped"]
+
+
+@router.put("/me/tour")
+def put_tour(b: TourIn, request: Request, db: Session = Depends(get_db)):
+    """How far this person is with the first tour of the app. It belongs to the account, not to the browser."""
+    return ac.set_tour(db, current(request).owner, b.status)
 
 
 class UserIn(BaseModel):

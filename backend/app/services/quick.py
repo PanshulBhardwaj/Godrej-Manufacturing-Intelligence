@@ -28,7 +28,7 @@ from ..config import get_settings
 from ..database import SessionLocal, engine
 
 log = logging.getLogger("godrej_mi.quick")
-QUIET = {"audit_log", "automations", "automation_events", "automation_runs", "automation_steps", "agent_runs", "conversations", "conversation_turns", "app_sessions", "app_users", "user_credentials", "integration_runs"}
+QUIET = {"audit_log", "automations", "automation_events", "automation_runs", "automation_steps", "agent_runs", "conversations", "conversation_turns", "app_sessions", "app_users", "user_credentials", "integration_runs", "capacity_locks"}
 KEEP, MAX_BYTES, MAX_AGE, HOT = 600, 64_000_000, 1800, 40       # answers, their size, seconds, how many are prepared again after a change
 _WRITE = re.compile(r'\s*(?:insert\s+(?:or\s+\w+\s+)?into|update|delete\s+from|replace\s+into|(?:alter|drop|create|truncate)\s+table(?:\s+if\s+(?:not\s+)?exists)?)\s+["`]?(\w+)', re.I)
 

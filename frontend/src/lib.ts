@@ -117,10 +117,12 @@ export const took = (ms?: number | null) => ms == null ? '–' : ms < 1000 ? `${
 export const fmt = (v: any, d = 0) => v == null ? '–' : Number(v).toLocaleString('en-IN', { maximumFractionDigits: d, minimumFractionDigits: d })
 export const pct = (v: any, d = 1) => v == null ? '–' : `${(Number(v) * 100).toFixed(d)}%`
 export const inr = (v: any): string => v == null ? '–' : v < 0 ? `−${inr(-v)}` : v >= 1e7 ? `₹${(v / 1e7).toFixed(2)} Cr` : v >= 1e5 ? `₹${(v / 1e5).toFixed(2)} L` : `₹${fmt(v)}`
+/** Large figures with the unit written out: [figure, unit]. */
+export const money = (v: number | null | undefined, lang = 'en'): [string, string] => v == null ? ['–', ''] : v < 0 ? [`−${money(-v, lang)[0]}`, money(-v, lang)[1]] : v >= 1e7 ? [`₹${(v / 1e7).toFixed(2)}`, lang === 'hi' ? 'करोड़' : 'crore'] : v >= 1e5 ? [`₹${(v / 1e5).toFixed(2)}`, lang === 'hi' ? 'लाख' : 'lakh'] : [`₹${fmt(v)}`, '']
 export const score = (v: any) => v == null ? '–' : Number(v).toFixed(1)
 export const scoreTone = (v: number | null | undefined) => v == null ? 'text-dim' : v >= 75 ? 'text-good' : v >= 55 ? 'text-warn' : 'text-bad'
-export const scoreBg = (v: number | null | undefined) => v == null ? 'bg-card2 text-dim' : v >= 75 ? 'bg-good/15 text-good' : v >= 55 ? 'bg-warn/15 text-warn' : 'bg-bad/15 text-bad'
-export const PALETTE = ['#ff6a1a', '#8b6cff', '#1fa463', '#f5b342', '#4dc3ff', '#e5527a']
+export const scoreBg = (v: number | null | undefined) => v == null ? 'bg-card2 text-dim' : v >= 75 ? 'text-ink' : v >= 55 ? 'text-warn' : 'text-bad'
+export { SERIES as PALETTE } from './theme'
 export const monthLabel = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })
 
 /** Local calendar date as yyyy-mm-dd. toISOString() must not be used for this: in India it returns yesterday before 05:30. */
@@ -131,3 +133,16 @@ export const monthsBack = (end: string, n: number) => { const e = new Date(end +
 /** A day. A full time stamp is turned into the local day first: in India it can already be tomorrow. */
 export const day = (s: string | null | undefined) => !s ? '–' : new Date(s.length > 10 ? utc(s) : s + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 export const shortPlant = (n: string) => n.replace(/ Plant$/, '').replace(/\s*\(.*\)/, '')
+
+/** Title Case for headings, menus and buttons, also for names that come from the server. Hindi and words with their own capitals stay as they are. */
+const SMALL = new Set('a an and as at but by for from in into nor of on or per the to than via vs with'.split(' '))
+export function tc(s: string): string {
+  if (/[\u0900-\u097f]/.test(s) || /[.!]$/.test(s.trim())) return s
+  const w = s.split(/(\s+)/), last = w.length - 1; let start = true
+  return w.map((x, i) => {
+    if (!x.trim()) return x
+    const up = start || i === last || !SMALL.has(x.toLowerCase()); start = /[:?.–—]$/.test(x)
+    return up ? x.replace(/(^|[-/(“"'])([a-z])(?=[a-z’']*)/g, (m, a, b) => (a === "'" ? m : a + b.toUpperCase())) : x
+  }).join('')
+}
+export const tcn = <T,>(x: T): T => (typeof x === 'string' ? tc(x) : x) as T

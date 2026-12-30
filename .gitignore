@@ -10,3 +10,5 @@ __pycache__/
 backup-before-*.zip
 upgrade-*.zip
 backups/
+test-results/
+playwright-report/

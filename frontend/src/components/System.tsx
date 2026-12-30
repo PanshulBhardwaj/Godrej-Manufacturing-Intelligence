@@ -3,7 +3,7 @@ import { useApp } from '../ctx'
 import { Badge, Btn, Card, ErrorBox, Field, Input, Select } from './ui'
 import { api, fmt, useFetch, when } from '../lib'
 
-const KINDS = [['production', 'Production'], ['sales', 'Sales'], ['stock', 'Stock'], ['purchases', 'Purchases'], ['environment', 'Energy, water and waste'], ['workforce', 'Manpower cost']]
+const KINDS = [['production', 'Production'], ['sales', 'Sales'], ['stock', 'Stock'], ['purchases', 'Purchases'], ['environment', 'Energy, water and waste'], ['workforce', 'Workforce cost']]
 const RES: Record<string, [string, any]> = { imported: ['Imported', 'green'], nothing_new: ['Nothing new', 'slate'], needs_review: ['Needs review', 'amber'], failed: ['Failed', 'red'] }
 
 function Connections() {
@@ -13,8 +13,8 @@ function Connections() {
   if (!c.data) return c.error ? <ErrorBox message={c.error} /> : null
   const act = async (f: () => Promise<any>, ok = '') => { setErr(''); setMsg(''); try { const r = await f(); setMsg(ok || r?.detail || ''); c.reload(); return true } catch (e: any) { setErr(e.message); return false } }
   const body = (i: any) => ({ name: i.name, system: i.system, adapter: i.adapter, kind: i.kind, address: i.address, secret_env: i.secret_env || null, dataset_id: i.dataset_id ?? datasetId, mapping: i.mapping ?? null, enabled: i.enabled })
-  return <Card title="Connections" action={!n && <Btn kind="ghost" onClick={() => setN(empty)}>Add a connection</Btn>}>
-    <p className="text-sm text-soft">Reads from company systems on a schedule. It only reads: nothing is ever written back.</p>
+  return <Card title="Connections" info={'Reads from company systems on a schedule. It only reads: nothing is ever written back.'} action={!n && <Btn kind="ghost" onClick={() => setN(empty)}>Add a connection</Btn>}>
+    
     {err && <div className="mt-3"><ErrorBox message={err} /></div>}{msg && <p className="text-sm text-good mt-3" role="status">{msg}</p>}
     {!c.data.items.length && !n && <p className="text-sm text-muted mt-3">No system is connected.</p>}
     <ul className="divide-y divide-line">{c.data.items.map((i: any) => <li key={i.id} className="py-3 flex flex-wrap items-center gap-3 text-sm"><span className="flex-1 min-w-[14rem]"><span className="text-ink">{i.name}</span> <span className="text-muted">{c.data.systems[i.system]}</span><span className="block text-xs text-muted break-all">{i.address}</span>{i.runs[0] && <span className="block text-xs mt-1"><Badge tone={RES[i.runs[0].status]?.[1] ?? 'slate'}>{RES[i.runs[0].status]?.[0] ?? i.runs[0].status}</Badge> <span className="text-muted">{when(i.runs[0].at)}. {i.runs[0].detail}</span></span>}</span>
@@ -34,7 +34,7 @@ function Mail() {
   useEffect(() => { if (m.data) setTo(m.data.to.join(', ')) }, [m.data])
   if (!m.data) return null
   const save = async (enabled: boolean) => { setErr(''); setMsg(''); try { await api('/api/notifications', { method: 'PUT', body: { enabled, to: to.split(/[,\s]+/).filter(Boolean) } }); setMsg(enabled ? 'Management reports will be e-mailed when they are made.' : 'E-mail is off.'); m.reload() } catch (e: any) { setErr(e.message) } }
-  return <Card title="E-mail" action={<Badge tone={m.data.enabled ? 'green' : 'slate'}>{m.data.enabled ? 'On' : 'Off'}</Badge>}><p className="text-sm text-soft">Sends the daily, weekly and monthly management reports. Nothing else is ever e-mailed.</p>
+  return <Card title="E-mail" info={'Sends the daily, weekly and monthly management reports. Nothing else is ever e-mailed.'} action={<Badge tone={m.data.enabled ? 'green' : 'slate'}>{m.data.enabled ? 'On' : 'Off'}</Badge>}>
     {!m.data.ready && <p className="text-sm text-warn mt-2">No mail server is set up. Set SMTP_HOST and SMTP_FROM in the environment first.</p>}{err && <div className="mt-3"><ErrorBox message={err} /></div>}{msg && <p className="text-sm text-good mt-3" role="status">{msg}</p>}
     <div className="mt-3"><Field id="mt" label="Send to" help="Separate addresses with commas"><Input id="mt" className="w-full max-w-lg" value={to} onChange={e => setTo(e.target.value)} /></Field></div><div className="flex gap-2 mt-3"><Btn disabled={!m.data.ready || !to.trim()} onClick={() => save(true)}>{m.data.enabled ? 'Save' : 'Switch on'}</Btn>{m.data.enabled && <Btn kind="ghost" onClick={() => save(false)}>Switch off</Btn>}</div></Card>
 }

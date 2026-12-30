@@ -565,7 +565,7 @@ def test_migration_adds_only_new_tables_and_can_be_undone(tmp_path):
     assert al("upgrade", "0006").returncode == 0; e = sa.create_engine(url); before = {t: [str(c["type"]) + c["name"] for c in sa.inspect(e).get_columns(t)] for t in sa.inspect(e).get_table_names()}
     with e.begin() as c:
         c.execute(sa.text("insert into datasets (name, data_type, is_demo, created_at) values ('keep me', 'actual', 0, '2026-01-01')"))
-    assert al("upgrade", "head").returncode == 0; e.dispose(); after = {t: [str(c["type"]) + c["name"] for c in sa.inspect(e).get_columns(t)] for t in sa.inspect(e).get_table_names()}
+    assert al("upgrade", "0007").returncode == 0; e.dispose(); after = {t: [str(c["type"]) + c["name"] for c in sa.inspect(e).get_columns(t)] for t in sa.inspect(e).get_table_names()}
     assert set(after) - set(before) == {"reason_codes", "machines", "downtime_events", "order_deliveries", "quality_inspections", "import_mappings", "cost_assumptions", "investigations", "investigation_log"} and all(after[t] == before[t] for t in before)
     assert al("downgrade", "0006").returncode == 0; e.dispose(); assert set(sa.inspect(e).get_table_names()) == set(before)
     with e.begin() as c:

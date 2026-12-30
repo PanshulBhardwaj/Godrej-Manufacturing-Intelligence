@@ -1,7 +1,7 @@
 """Automations, their runs, the order inbox, approvals and the morning briefing."""
 import json
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..database import get_db
 from ..models import AuditLog, Automation, AutomationRun, CustomerOrder, DatasetVersion, Decision, OrderInbox, Plant, Product
+from ..services import allocation as al
 from ..services import analytics as an
 from ..services import decisions as dc
 from ..services import automation as au
@@ -22,6 +23,7 @@ from ..services import investigate as iv
 from ..services import rootcause as rc
 from ..services import ingestion as ing
 from ..services import reports as rp
+from ..services import savings
 from ..services.allocation import inr
 from ..services.analytics import ApiError
 from ..services.workflows import ORDER_COLUMNS
@@ -191,8 +193,8 @@ def run(key: str, b: RunIn, db: Session = Depends(get_db), actor: str = AdminDep
     return {**au.run_view(r, au.dataset_names(db)), "already_running": already}
 
 
-HOME = {"plant_performance": ("Open plant rankings", "/rankings"), "profit_leakage": ("See where money is lost", "/profit"), "stock_watch": ("Open Demand & Stock", "/demand"), "sustainability": ("Open Sustainability", "/sustainability"), "data_quality": ("Open Data Management", "/data"),
-        "decision_tracking": ("Open Decisions", "/decisions"), "connections": ("Open the connection settings", "/settings"), "manpower_cost": ("Open Manpower", "/manpower"), "manpower_efficiency": ("Compare plants in Manpower", "/manpower"), "manpower_anomalies": ("Open Manpower", "/manpower"), "manpower_savings": ("Open Manpower", "/manpower"), "rc_downtime": ("Open Root Cause", "/root-cause"), "rc_unknown": ("Open Root Cause", "/root-cause"), "rc_orders": ("Open Root Cause", "/root-cause"), "rc_quality": ("Open Root Cause", "/root-cause"), "rc_cross": ("Open Root Cause", "/root-cause")}
+HOME = {"plant_performance": ("Open plant rankings", "/rankings"), "profit_leakage": ("See where money is lost", "/profit"), "stock_watch": ("Open Inventory forecast", "/demand"), "sustainability": ("Open Sustainability", "/sustainability"), "data_quality": ("Open Import and validate data", "/data"),
+        "decision_tracking": ("Open Decisions", "/decisions"), "promise_check": ("Open the schedule", "/schedule"), "connections": ("Open the connection settings", "/settings"), "manpower_cost": ("Open Manpower", "/manpower"), "manpower_efficiency": ("Compare plants in Manpower", "/manpower"), "manpower_anomalies": ("Open Manpower", "/manpower"), "manpower_savings": ("Open Manpower", "/manpower"), "rc_downtime": ("Open Root Cause", "/root-cause"), "rc_unknown": ("Open Root Cause", "/root-cause"), "rc_orders": ("Open Root Cause", "/root-cause"), "rc_quality": ("Open Root Cause", "/root-cause"), "rc_cross": ("Open Root Cause", "/root-cause")}
 
 
 def _proposals(db: Session, r: AutomationRun) -> list[dict]:
@@ -457,19 +459,21 @@ def _waiting(db: Session, ds_id: int | None, people: bool = True) -> dict:
         dq = dq.where(Decision.category != "manpower")
     if ds_id:
         oq, dq = oq.where(CustomerOrder.dataset_id == ds_id), dq.where(Decision.dataset_id == ds_id)
+    age = an.freshness(db, ds_id) if ds_id else None
     inboxed = {o.order_id: o for o in db.scalars(select(OrderInbox).where(OrderInbox.order_id.is_not(None)))}
     items = []
     for o in db.scalars(oq.order_by(CustomerOrder.id.desc()).limit(200)):
         r = o.result or {}
         p = r.get("plan") or {}
         items.append({"type": "order", "id": o.id, "status": o.status, "analysis": r.get("analysis"), "title": f"{o.quantity:,} {r.get('product', {}).get('name')} to {r.get('destination', {}).get('name')}", "action": " + ".join(f"{x['plant']} {x['units']:,}" for x in p.get("rows", [])), "value": p.get("landed"), "value_label": "delivered cost",
-                      "contribution": p.get("contribution"), "due": o.due_date.isoformat() if o.due_date else None, "evidence": r.get("reasons", []), "risks": r.get("risks", []), "note": o.note, "confidence": (r.get("confidence") or {}).get("level"), "from": "Intelligent Order Processing" if o.id in inboxed else "Order Allocation",
-                      "data_type": (r.get("dataset") or {}).get("data_type"), "created_at": au.iso(o.created_at)})
+                      "contribution": p.get("contribution"), "due": o.due_date.isoformat() if o.due_date else None, "evidence": r.get("reasons", []), "risks": r.get("risks", []), "note": o.note, "confidence": (r.get("confidence") or {}).get("level"), "from": "Intelligent Order Processing" if o.id in inboxed else "Orders",
+                      "data_type": (r.get("dataset") or {}).get("data_type"), "created_at": au.iso(o.created_at),
+                      "plan_key": r.get("plan_key"), "freshness": age, "checks": r.get("checks") or [], "feasibility": r.get("feasibility"), "reserves": _reserves(p), "made_by": (o.request or {}).get("made_by"), "changes": r.get("changes") if o.status == "proposed" else None, "delivery": p.get("delivery_date"), "start": (r.get("request") or {}).get("start_date"), "expired": bool(o.due_date and o.due_date < au.today()), "solver": r.get("solver")})
     for d in db.scalars(dq.order_by(Decision.expected_saving.desc().nulls_last(), Decision.id).limit(200)):
         e = d.evidence or {}
         plant = d.category == "plant_action"
         items.append({"type": "decision", "id": d.id, "status": d.status, "analysis": e.get("analysis"), "kind": "Plant problem" if plant else "Corrective action" if d.category == "corrective_action" else "To check" if d.expected_saving is None else "Possible saving", "title": d.title, "action": e.get("action"), "value": e.get("cost_per_month") if plant else float(d.expected_saving) if d.expected_saving is not None else None,
-                      "value_label": "cost of the problem a month, estimate" if plant else "estimated saving a year" if d.category in ("procurement", "manpower") else "estimated saving over the period", "period": e.get("period"), "life": dc.life(d), "condition": dc.condition(d), "updates": e.get("updates") or [], "data_age_days": e.get("data_age_days"), "evidence": [*(e.get("evidence") or []), *([e["calculation"] + "."] if e.get("calculation") else [])],
+                      "value_label": "cost of the problem a month, estimate" if plant else "estimated saving a year" if d.category in ("procurement", "manpower") else "estimated saving over the period", "period": e.get("period"), "period_text": savings.period_text(e.get("period")), "saving": savings.view(d), "freshness": age, "life": dc.life(d), "condition": dc.condition(d), "updates": e.get("updates") or [], "data_age_days": e.get("data_age_days"), "evidence": [*(e.get("evidence") or []), *([e["calculation"] + "."] if e.get("calculation") else [])],
                       "risks": [e["risk"]] if e.get("risk") else [], "confidence": e.get("confidence"), "from": dc.source(d), "run_id": e.get("automation_run"), "data_type": d.data_class, "created_at": au.iso(d.created_at)})
     return {"count": sum(i["status"] == "proposed" for i in items), "analysing": sum(i["status"] != "proposed" for i in items), "items": items}
 
@@ -487,6 +491,19 @@ def _why(db: Session, ds_id: int) -> list[dict]:
     n = dict(db.execute(select(OrderInbox.status, func.count()).where(OrderInbox.dataset_id == ds_id).group_by(OrderInbox.status)).all())
     words = {"received": "being processed", "recommended": "planned and sent here", "needs_information": "waiting for more information", "cannot_fulfil": "not possible by the requested date"}
     out.append({"name": "Intelligent Order Processing", "run_id": None, "text": "Orders so far: " + ", ".join(f"{v} {words[k]}" for k, v in n.items()) + "." if n else "No customer order has been submitted for this dataset."})
+    return out
+
+
+def _reserves(p: dict) -> list[str]:
+    """What an approval sets aside, in words: plant capacity, and line time, material and people where they are planned."""
+    out = []
+    for x in p.get("rows", []):
+        out.append(f"{x['plant']}: capacity for {x['units']:,} units, ready on {al.say_day(x['ready_date'])}")
+        if x.get("schedule"):
+            h = sum((datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])).total_seconds() for s in x["schedule"]) / 3600
+            out.append(f"{x['plant']}: {h:,.1f} line hours on {', '.join(sorted({s['line'] for s in x['schedule']}))}")
+        if x.get("materials"):
+            out.append(f"{x['plant']}: material by recipe {x['recipe']['version']}, " + ", ".join(f"{m['needed']:,.0f} {m['unit']} {m['material']}" for m in x["materials"][:4]) + (f" and {len(x['materials']) - 4} more" if len(x["materials"]) > 4 else ""))
     return out
 
 
@@ -533,7 +550,8 @@ def briefing(request: Request, dataset_id: int | None = None, db: Session = Depe
     elif p_bad and p_bad[0]["action"]:
         todo.append({"text": f"{p_bad[0]['plant']}: {p_bad[0]['action'][0].lower() + p_bad[0]['action'][1:]}", "to": f"/automations/runs/{perf.id}"})
     if saves:
-        todo.append({"text": f"Decide on {len(saves)} proposed {'saving' if len(saves) == 1 else 'savings'}. Largest: {saves[0]['title']}, about {inr(saves[0]['value'])}.", "to": "/approvals"})
+        big = max(saves, key=lambda x: x["saving"]["per_year"] or 0)
+        todo.append({"text": f"Decide on {len(saves)} proposed {'saving' if len(saves) == 1 else 'savings'}. Largest: {big['title']}, about {inr(big['saving']['per_year'] or big['value'])} a year.", "to": "/approvals"})
     n = iv.waiting(db, ds.id, rc.F(scope=current(request).plants, data=current(request).data))
     if n:
         todo.append({"text": f"Review {n} new {'investigation' if n == 1 else 'investigations'}: problems with evidence, waiting for an owner.", "to": "/investigations"})
@@ -556,7 +574,7 @@ def briefing(request: Request, dataset_id: int | None = None, db: Session = Depe
     ds_all = [d for d in db.scalars(select(Decision).where(Decision.dataset_id == ds.id)) if d.category != "manpower" or "workforce" in current(request).data]
     doing = [d for d in ds_all if d.status in ("approved", "in_progress")]
     today = au.today()
-    work = {"count": len(doing), "expected": sum(d.expected_saving or 0 for d in doing) or None, "overdue": sum(bool(d.due_date and d.due_date < today) for d in doing), "waiting_value": sum(d.expected_saving or 0 for d in ds_all if d.status == "proposed") or None,
+    work = {"count": len(doing), "expected": sum(savings.view(d)["per_year"] or 0 for d in doing) or None, "overdue": sum(bool(d.due_date and d.due_date < today) for d in doing), "waiting_value": max((savings.view(d)["per_year"] or 0 for d in ds_all if d.status == "proposed"), default=0) or None,
             "achieved": sum(d.actual_saving for d in ds_all if d.status == "completed" and d.actual_saving is not None) if any(d.status == "completed" and d.actual_saving is not None for d in ds_all) else None}
     if work["overdue"]:
         todo.append({"text": f"{work['overdue']} approved {'action is' if work['overdue'] == 1 else 'actions are'} past the finish date.", "to": "/decisions"})

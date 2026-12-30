@@ -2,25 +2,27 @@ import { useEffect, useState } from 'react'
 import { useApp } from '../ctx'
 import { Badge, Btn, Card, Empty, ErrorBox, FilterBar, Input, Select, Spinner, Tabs } from '../components/ui'
 import { PALETTE, addDays, api, fmt, score as fmtScore } from '../lib'
+import { SERIES } from '../theme'
+import { PageTitle } from '../components/page'
 
-const rankColors = ['#ff6a1a', '#f0a45b', '#8fa8ff', '#e57f8b', '#b79cff', '#7fd1ae']
+const rankColors = SERIES
 const OUT = { Robust: 'border-good/40 bg-good/10', 'Fairly stable': 'border-warn/40 bg-warn/10', Sensitive: 'border-bad/40 bg-bad/10' } as Record<string, string>
 
 function Result({ r }: { r: any }) {
   return (
     <div className="space-y-5" aria-live="polite">
       <div className="text-xs text-muted flex flex-wrap gap-2 items-center"><span>{r.scope}</span>·<span>{fmt(r.trials)} trials</span>·<span>weights moved up to ±{Math.round(r.delta * 100)}%</span>·<span>lead over #2: {r.lead_points.toFixed(1)} pts</span>
-        {r.dataset && <Badge tone={r.dataset.data_type === 'simulated' ? 'amber' : 'green'}>{r.dataset.data_type === 'simulated' ? 'Simulated data' : 'Actual data'}</Badge>}</div>
-      <section className={`rounded-3xl border p-6 ${OUT[r.verdict]}`} role="status"><div className="text-xs text-muted mb-1">{r.verdict}</div><p className="font-display text-[1.9rem] leading-snug text-ink max-w-4xl">{r.summary}</p></section>
+        {r.dataset && <Badge tone={r.dataset.data_type === 'simulated' ? 'slate' : 'green'}>{r.dataset.data_type === 'simulated' ? 'Simulated data' : 'Actual data'}</Badge>}</div>
+      <section className={`rounded-3xl border p-6 ${OUT[r.verdict]}`} role="status"><div className="text-xs text-muted mb-1">{r.verdict}</div><p className="font-display text-figure text-ink max-w-4xl">{r.summary}</p></section>
       <Card title="How often each plant lands in each position">
         <div className="space-y-4">{r.items.map((it: any) => <div key={it.name}>
           <div className="flex justify-between text-sm mb-1.5"><span className="font-medium">{it.base_rank ? `${it.base_rank}. ` : ''}{it.name}</span><span className="text-muted text-xs">score {fmtScore(it.base_score)} · average rank {it.mean_rank?.toFixed(2) ?? '–'} · first in {(it.p_top * 100).toFixed(0)}%</span></div>
           <div className="flex h-7 rounded-full overflow-hidden bg-card2 border border-line" role="img" aria-label={`${it.name}: ` + it.p_rank.map((p: number, i: number) => `rank ${i + 1}: ${(p * 100).toFixed(0)}%`).join(', ')}>
-            {it.p_rank.map((p: number, i: number) => p > 0 && <div key={i} style={{ width: `${p * 100}%`, background: rankColors[i % rankColors.length] }} className="grid place-items-center text-[11px] font-semibold text-black overflow-hidden">{p >= 0.08 ? `#${i + 1} ${(p * 100).toFixed(0)}%` : ''}</div>)}</div></div>)}</div>
+            {it.p_rank.map((p: number, i: number) => p > 0 && <div key={i} style={{ width: `${p * 100}%`, background: rankColors[i % rankColors.length] }} className="grid place-items-center text-xs font-semibold text-onbrand overflow-hidden">{p >= 0.08 ? `#${i + 1} ${(p * 100).toFixed(0)}%` : ''}</div>)}</div></div>)}</div>
       </Card>
       <div className="grid xl:grid-cols-2 gap-5">
         <Card title="How far one weight must move before the leader changes">
-          <table className="w-full"><thead><tr><th>Criterion</th><th className="text-right">Weight now</th><th>Leader changes if it…</th></tr></thead><tbody>{r.flips.map((f: any) => <tr key={f.criterion}><td>{f.label}</td><td className="text-right">{f.base_share.toFixed(0)}%</td>
+          <table className="w-full"><thead><tr><th>Criterion</th><th className="text-right">Weight Now</th><th>Leader Changes If It…</th></tr></thead><tbody>{r.flips.map((f: any) => <tr key={f.criterion}><td>{f.label}</td><td className="text-right">{f.base_share.toFixed(0)}%</td>
             <td className="text-xs">{!f.raise_to && !f.lower_to ? <span className="text-good">never changes the leader (0–100%)</span> : <>
               {f.raise_to && <div>rises to <b className="text-warn">{f.raise_to.share}%</b> → {f.raise_to.new_leader} leads</div>}{f.lower_to && <div>falls to <b className="text-warn">{f.lower_to.share}%</b> → {f.lower_to.new_leader} leads</div>}</>}</td></tr>)}</tbody></table></Card>
         <Card title="Weights tested"><table className="w-full"><tbody>{r.criteria.map((c: any, i: number) => <tr key={c.key}><td><i className="inline-block h-2.5 w-2.5 rounded-full mr-2" style={{ background: PALETTE[i % PALETTE.length] }} />{c.label}</td><td className="text-right">{c.share.toFixed(0)}%</td></tr>)}</tbody></table>
@@ -50,8 +52,7 @@ export default function Robustness() {
   }
   return (
     <div>
-      <div className="mb-5"><h1 className="font-display text-[2.6rem] leading-tight text-ink">Robustness Check</h1>
-        <p className="text-sm text-muted mt-1 max-w-3xl">If a manager changes the weights a little, does the ranking change? This tries a thousand slightly different weightings and shows how stable the answer is.</p></div>
+      <div className="mb-5"><PageTitle className="" extra="If a manager changes the weights a little, does the ranking change? This tries a thousand slightly different weightings and shows how stable the answer is." /></div>
       <Tabs tabs={['Plant ranking', 'Plant selection']} value={tab} onChange={t => { setTab(t); setRes(null); setErr('') }} />
       {tab === 'Plant ranking' && <FilterBar showProduct={false} showPlants={false} />}
       <div className="glass rounded-3xl p-5 flex flex-wrap items-end gap-4 mb-5">

@@ -1,66 +1,165 @@
-@font-face { font-family: 'DM Sans'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/dm-sans-latin-ext-wght-normal.woff2') format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0; }
-@font-face { font-family: 'DM Sans'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/dm-sans-latin-wght-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
-@font-face { font-family: 'Outfit'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/outfit-latin-ext-wght-normal.woff2') format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0; }
-@font-face { font-family: 'Outfit'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/outfit-latin-wght-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: 'Montserrat'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/montserrat-latin-ext.woff2') format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0; }
+@font-face { font-family: 'Montserrat'; font-style: normal; font-display: swap; font-weight: 100 900; src: url('/fonts/montserrat-latin.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: 'IBM Plex Sans Devanagari'; font-style: normal; font-display: swap; font-weight: 400 500; src: url('/fonts/ibm-plex-sans-devanagari-devanagari-400-normal.woff2') format('woff2'); unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF; }
+@font-face { font-family: 'IBM Plex Sans Devanagari'; font-style: normal; font-display: swap; font-weight: 600 700; src: url('/fonts/ibm-plex-sans-devanagari-devanagari-600-normal.woff2') format('woff2'); unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF; }
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; font-size: 16px; }
+/* LIQUID GLASS ON EVERYTHING. The owner's fixed decision (30 December 2026): boxes, menu, buttons, tiles, badges and columns are clear liquid glass
+   over white marble, and buttons are white. A later brief may change order, size or colour of what is inside; it does not flatten the glass.
+     .glass   every box. .glass.key the one that matters most: brighter and higher. .glass.quiet supporting figures: the same glass, lower;
+     .drop    small pieces: icon tiles, the savings box, badges. --tint colours the glass;
+     .topbar .outline-btn .solid   what is pressed; .bar .sheet   what floats over the page.
+   It has to run smoothly on an office laptop without a graphics chip. So: no backdrop-filter anywhere, and no inset shadows on boxes. */
+:root {
+  color-scheme: light; font-size: 16px;
+  --rim: linear-gradient(150deg, #fff 0%, rgb(255 255 255 / .85) 20%, rgb(255 255 255 / .35) 45%, rgb(255 255 255 / .3) 60%, rgb(255 255 255 / .9) 88%, #fff); --drop: 0 1px 1px rgb(32 42 56 / .05), 0 10px 26px -12px rgb(32 42 56 / .26);
+  --l1: 0 2px 6px rgb(15 23 42 / .04); --l2: 0 4px 14px rgb(15 23 42 / .07), 0 18px 40px -22px rgb(24 59 99 / .22); --l3: 0 8px 24px rgb(15 23 42 / .10);
+  --ring: 0 0 0 1px theme('colors.edge'); --lift: var(--l3); --float: 0 2px 6px rgb(15 23 42 / .05), 0 18px 44px -12px rgb(15 23 42 / .20);
+  --ease: cubic-bezier(.3, .7, .3, 1);
+}
 :root[data-size='big'] { font-size: 18.5px; } :root[data-size='huge'] { font-size: 21px; }
+html { background: theme('colors.page'); }
+body { @apply text-ink font-sans antialiased; background: transparent; overflow-x: clip; font-weight: 450; letter-spacing: -.017em; }
+/* The marble is one small picture that stays still while the page moves, so scrolling costs nothing. */
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: theme('colors.marble') url('/marble.webp') center / cover no-repeat; pointer-events: none; will-change: transform; }      /* a layer of its own, painted once */
 
-/* Glass. The light behind it never moves, so the panels only need a see-through colour. Real blur is kept for the few parts that text
-   scrolls under (menu, pop-ups, side panels), because blurring every card makes older computers slow. */
-.lights { position: fixed; inset: 0; z-index: 0; pointer-events: none; background:
-  radial-gradient(46rem 30rem at 52% 46%, rgb(70 84 190 / .26), transparent 70%), radial-gradient(66rem 46rem at 8% -8%, rgb(104 82 255 / .50), transparent 66%), radial-gradient(52rem 40rem at 104% 12%, rgb(0 160 205 / .38), transparent 62%),
-  radial-gradient(56rem 44rem at 82% 108%, rgb(224 88 70 / .30), transparent 64%), radial-gradient(48rem 40rem at 4% 104%, rgb(24 145 112 / .30), transparent 62%), #07070b; }
-.glass { background: linear-gradient(165deg, rgb(255 255 255 / .17), rgb(255 255 255 / .065) 40%, rgb(255 255 255 / .095)); border: 1px solid rgb(255 255 255 / .13);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .26), inset 0 -1px 0 rgb(255 255 255 / .05), 0 18px 40px -22px rgb(0 0 0 / .75); }
-.glass .glass { box-shadow: inset 0 1px 0 rgb(255 255 255 / .14); }
-.sheet { background: linear-gradient(170deg, rgb(48 48 64 / .86), rgb(26 26 36 / .88)); border: 1px solid rgb(255 255 255 / .16); -webkit-backdrop-filter: blur(28px) saturate(170%); backdrop-filter: blur(28px) saturate(170%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), 0 24px 60px -20px rgb(0 0 0 / .8); }
-.bar { background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .07)), rgb(18 18 28 / .55); border: 1px solid rgb(255 255 255 / .17); -webkit-backdrop-filter: blur(26px) saturate(190%); backdrop-filter: blur(26px) saturate(190%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .34), inset 0 -1px 0 rgb(255 255 255 / .08), 0 16px 40px -14px rgb(0 0 0 / .8); }
-.lens { background: linear-gradient(180deg, rgb(255 255 255 / .34), rgb(255 255 255 / .16)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .55), inset 0 0 0 1px rgb(255 255 255 / .16), 0 6px 18px -8px rgb(0 0 0 / .7); }
-/* Solid glass: the part that is chosen. */
-.solid { color: #0b0b12; background: linear-gradient(180deg, #ffffff, #e3e4ee 60%, #d3d5e4); box-shadow: inset 0 1px 0 #fff, inset 0 -2px 3px rgb(90 90 130 / .28), 0 8px 22px -8px rgb(0 0 0 / .75), 0 0 0 1px rgb(255 255 255 / .55); }
-.slide { transition: transform .36s cubic-bezier(.34, 1.32, .5, 1), width .32s cubic-bezier(.34, 1.2, .5, 1), height .3s ease; }
-@keyframes glide { from { opacity: 0; transform: translateX(var(--from)); } to { opacity: 1; transform: none; } }
-.glide { animation: glide .26s cubic-bezier(.22, .9, .3, 1) backwards; }
-.truck { left: calc(100% - 2rem); animation: drive 1.5s cubic-bezier(.4, 0, .3, 1) backwards; } @keyframes drive { from { left: 0; } }
-body { overflow-x: clip; }
-.press { transition: transform .16s ease, background-color .16s ease, border-color .16s ease; } .press:active { transform: scale(.975); }
-a.glass:hover, button.glass:hover { border-color: rgb(255 255 255 / .34); }
-option, optgroup { background: #20202c; color: #f7f7f9; }
-@media (prefers-reduced-transparency: reduce) { .lights { background: #07070b; } .glass { background: #17171f; } .sheet, .bar { background: #1c1c26; -webkit-backdrop-filter: none; backdrop-filter: none; } }
-@media (prefers-contrast: more) { .glass, .sheet, .bar { border-color: rgb(255 255 255 / .5); background: #0f0f16; } }
-html { background: #07070b; } body { background: transparent; }
-select { max-width: 100%; }
-body { @apply text-ink font-sans antialiased; font-variant-numeric: tabular-nums; }
-:focus-visible { outline: 2px solid #9b82ff; outline-offset: 2px; border-radius: 6px; }
-th { @apply text-left font-medium text-muted text-xs px-3 py-2 border-b border-line whitespace-nowrap; }
-td { @apply px-3 py-2.5 border-b border-line text-sm; }
+@layer components {
+  .glass, .bar, .sheet { position: relative; }
+  /* No blur and no bending of the background: a computer without a graphics chip would have to work that out again for every picture
+     while the page moves (10 pictures a second instead of 60). The marble is drawn soft, so clear glass over it looks the same. */
+  .glass { border: 0; --cast: 0 0 0 1px rgb(40 52 68 / .13), 0 2px 4px rgb(32 42 56 / .09), 0 16px 22px -14px rgb(32 42 56 / .42); box-shadow: var(--cast);
+    /* The light inside the edge is drawn with gradients. As inset shadows it cost more than everything else on the page together. */
+    background: linear-gradient(90deg, rgb(255 255 255 / .85), rgb(255 255 255 / .3) 33%, transparent) left / 15px 100% no-repeat, linear-gradient(270deg, rgb(255 255 255 / .85), rgb(255 255 255 / .3) 33%, transparent) right / 15px 100% no-repeat, linear-gradient(180deg, rgb(255 255 255 / .95), rgb(255 255 255 / .42) 9px, transparent) top / 100% 26px no-repeat, linear-gradient(0deg, #fff 0 1.5px, rgb(255 255 255 / .75) 3px, rgb(60 74 94 / .13) 6px, rgb(60 74 94 / .04) 15px, transparent) bottom / 100% 26px no-repeat, linear-gradient(116deg, rgb(255 255 255 / .22) 50%, rgb(255 255 255 / .42) 56%, rgb(255 255 255 / .25) 69%, rgb(255 255 255 / .21) 69.4%); }
+  /* The edge: a hair of light that runs around the plate, brightest above left and below right. */
+  .glass::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.4px; background: var(--rim); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
+  .glass .glass { background: linear-gradient(170deg, rgb(255 255 255 / .5), rgb(255 255 255 / .26)); box-shadow: inset 0 1px 0 #fff, 0 4px 12px -8px rgb(32 42 56 / .3); }
+
+  .glass.key { --lit: .3; --cast: 0 0 0 1px rgb(40 52 68 / .15), 0 3px 6px rgb(32 42 56 / .1), 0 26px 36px -18px rgb(24 59 99 / .55); }
+  .glass.quiet { --cast: 0 0 0 1px rgb(40 52 68 / .12), 0 1px 3px rgb(32 42 56 / .07), 0 9px 14px -11px rgb(32 42 56 / .34); }
+  /* A small drop of glass. --tint is the colour inside it. */
+  .drop { --k: 1; --tint: 255 255 255; position: relative; border: 1px solid rgb(255 255 255 / .95); background: linear-gradient(112deg, transparent 16%, rgb(255 255 255 / .75) 17%, rgb(255 255 255 / .12) 34%, transparent 34.6%), radial-gradient(120% 70% at 50% -18%, rgb(255 255 255 / .95), rgb(255 255 255 / .25) 60%, transparent 62%), radial-gradient(85% 55% at 50% 118%, rgb(255 255 255 / .9), transparent 75%), linear-gradient(180deg, rgb(var(--tint) / calc(.2 * var(--k))), rgb(var(--tint) / calc(.3 * var(--k))) 58%, rgb(var(--tint) / calc(.14 * var(--k))));
+    box-shadow: inset 0 1.5px 1px #fff, inset 0 -1.5px 1.5px rgb(255 255 255 / .95), inset 0 -8px 10px -8px rgb(var(--tint) / .7), 0 0 0 1px rgb(var(--tint) / .38), 0 2px 3px rgb(32 42 56 / .08), 0 9px 15px -9px rgb(32 42 56 / .42); }
+  .drop.wide { --k: .5; }      /* a larger piece that carries text: paler, so that the text stays clear */
+  .drop.navy { --tint: 24 59 99; } .drop.green { --tint: 8 122 87; } .drop.amber { --tint: 176 112 16; } .drop.red { --tint: 180 35 24; } .drop.blue { --tint: 37 99 166; } .drop.grey { --tint: 90 106 128; }
+  /* A badge in a line of text: the same glass, almost flat, so that a table stays calm. */
+  .drop.flat { background: linear-gradient(180deg, rgb(255 255 255 / .9), rgb(255 255 255 / .5) 45%, rgb(var(--tint) / .13)); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgb(var(--tint) / .32), 0 2px 4px -2px rgb(32 42 56 / .3); }
+
+  .bar { background: linear-gradient(180deg, #fff, #f3f6f8 55%, #fafbfc); border: 1px solid rgb(255 255 255 / .85); box-shadow: inset 0 1px 0 #fff, inset 0 -10px 18px -12px rgb(255 255 255 / .9), 0 0 0 1px rgb(45 75 115 / .08), var(--drop); }
+  .bar.dense { background: linear-gradient(180deg, rgb(255 255 255 / .96), rgb(255 255 255 / .9)); }
+  /* The upper bar, and the menu of a phone: white polished glass, brighter and higher above the page than any box. A window is mirrored in it (::after):
+     on white a reflection is seen by the soft grey beside the light. */
+  .topbar { position: relative; isolation: isolate; color: theme('colors.ink'); background: radial-gradient(60% 90% at 50% 125%, #fff, transparent 75%), linear-gradient(180deg, #fff, #f3f6f8 52%, #e8ecf1 54%, #fdfefe);
+    box-shadow: inset 0 2px 1.5px #fff, inset 0 -2px 2px #fff, inset 14px 0 18px -12px #fff, inset -14px 0 18px -12px #fff, inset 0 -13px 16px -13px rgb(60 74 94 / .42), 0 0 0 1px rgb(40 52 68 / .17), 0 3px 5px rgb(32 42 56 / .14), 0 22px 36px -14px rgb(32 42 56 / .56); }
+  .topbar::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; padding: 1.4px; background: linear-gradient(105deg, #fff, rgb(150 164 182 / .55) 22%, #fff 40%, rgb(165 178 194 / .5) 68%, #fff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
+  .topbar::after { content: ''; position: absolute; inset: 1.5px; z-index: -1; border-radius: inherit; pointer-events: none; background: linear-gradient(112deg, transparent 8%, rgb(88 106 130 / .17) 11%, rgb(88 106 130 / .05) 17%, #fff 17.3%, rgb(255 255 255 / .2) 19%, rgb(88 106 130 / .12) 19.3%, transparent 23%, transparent 66%, rgb(88 106 130 / .15) 70%, rgb(88 106 130 / .04) 78%, #fff 78.2%, rgb(255 255 255 / .2) 80%, rgb(88 106 130 / .1) 80.3%, transparent 84%); }
+
+  /* The card of the first tour. It lies over a dark sheet, so this glass is milky: the same edge and mirrored light, but text stays clear on it. */
+  .tourcard { border: 1px solid #fff; background: linear-gradient(112deg, transparent 9%, rgb(88 106 130 / .1) 12%, rgb(88 106 130 / .025) 23%, transparent 23.4%), radial-gradient(120% 46% at 50% -10%, #fff 45%, transparent 75%), radial-gradient(90% 40% at 50% 112%, #fff, transparent 78%), linear-gradient(180deg, #fafbfd, #e9eef3);
+    box-shadow: inset 0 2px 1.5px #fff, inset 0 -2px 2px #fff, inset 10px 0 14px -10px #fff, inset -10px 0 14px -10px #fff, inset 0 -14px 18px -14px rgb(60 74 94 / .4), 0 0 0 1px rgb(255 255 255 / .35), 0 24px 50px -16px rgb(4 10 20 / .6); transition: opacity .22s var(--ease), transform .22s var(--ease); animation: appear .3s var(--ease); }
+  .tourcard.away { opacity: 0; transform: translateY(8px); pointer-events: none; animation: none; transition-duration: .15s; }
+
+  .sheet { background: linear-gradient(116deg, #fff 30%, #f6f8fa 46%, #fff 46.6%, #fbfcfd); border: 1px solid #fff; box-shadow: inset 0 1.5px 1px #fff, inset 0 -10px 16px -14px rgb(60 74 94 / .4), 0 0 0 1px rgb(40 52 68 / .16), var(--float); }
+
+  /* A separate piece of glass to press: tools, pages of a section, second actions. */
+  /* Liquid glass to press. A drop of clear glass: light gathers along the upper edge, bends round the ends and comes out again below. */
+  .outline-btn { position: relative; color: theme('colors.ink'); border: 1px solid rgb(255 255 255 / .95);
+    background: radial-gradient(120% 70% at 50% -18%, rgb(255 255 255 / .95), rgb(255 255 255 / .3) 60%, transparent 62%), radial-gradient(80% 55% at 50% 118%, rgb(255 255 255 / .95), transparent 75%), linear-gradient(180deg, rgb(255 255 255 / .5), rgb(214 221 229 / .38) 58%, rgb(255 255 255 / .55));
+    box-shadow: inset 0 1.5px 1px #fff, inset 0 -1.5px 1.5px rgb(255 255 255 / .95), inset 5px 0 7px -5px rgb(255 255 255 / .95), inset -5px 0 7px -5px rgb(255 255 255 / .95), inset 0 -7px 9px -7px rgb(60 74 94 / .38), inset 0 0 0 1px rgb(60 74 94 / .07), 0 0 0 1px rgb(40 52 68 / .13), 0 2px 3px rgb(32 42 56 / .1), 0 9px 16px -9px rgb(32 42 56 / .5); }
+  [data-ask] { background-color: #f0f3f6; }      /* it floats over text, which must not shine through */
+  .outline-btn:hover:not(:disabled), .outline-btn[aria-expanded=true] { box-shadow: inset 0 1.5px 1px #fff, inset 0 -1.5px 1.5px #fff, inset 6px 0 9px -5px #fff, inset -6px 0 9px -5px #fff, inset 0 -8px 11px -7px rgb(24 59 99 / .45), inset 0 0 0 1px rgb(24 59 99 / .12), 0 0 0 1px rgb(24 59 99 / .3), 0 3px 5px rgb(32 42 56 / .12), 0 14px 22px -10px rgb(32 42 56 / .55); }
+  .outline-btn:active:not(:disabled) { box-shadow: inset 0 3px 7px -2px rgb(40 52 68 / .35), inset 0 -1.5px 1.5px #fff, 0 0 0 1px rgb(24 59 99 / .3), 0 1px 2px rgb(32 42 56 / .2); }
+  .outline-btn:disabled { color: theme('colors.dim'); background: rgb(255 255 255 / .4); box-shadow: 0 0 0 1px rgb(40 52 68 / .1); }
+  .lens { background: #eaf0f6; color: theme('colors.brand'); }
+
+  /* The open page in the menu: a clear lens. --v (-1 to 1) is its direction and --s (0 to 1) its stretch while it moves; both are 0 at rest. */
+  .lens-glass { --v: 0; --s: 0; position: relative; contain: layout; background: radial-gradient(60% 80% at calc(50% + var(--v) * 26%) 0%, #fff, transparent 78%), linear-gradient(180deg, rgb(255 255 255 / .9), rgb(214 222 231 / .75)); box-shadow: inset 0 1.5px 1px #fff, inset 0 -1.5px 1.5px #fff, inset 0 -7px 9px -7px rgb(24 59 99 / .5), 0 0 0 1px rgb(24 59 99 / calc(.3 + var(--s) * .2)), 0 5px 11px -4px rgb(32 42 56 / .45); }
+  .lens-glass.absolute { position: absolute; will-change: transform, width; }
+
+  /* The light at the edge of Home and Quick Search, drawn by <Chromatic>. It is used nowhere else. */
+  .chromatic { position: absolute; z-index: -1; max-width: none; pointer-events: none; }
+  .chromatic.flat { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 999px; padding: 2px; background: conic-gradient(from 210deg, #ff7a7a, #ffc46b, #8fe08f, #6fc7ff, #a68bff, #ff7ab8, #ff7a7a); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+
+  /* A short explanation that appears while its card is pointed at or focused. Its place is kept, so nothing moves; on a touch screen it is always shown. */
+  @media (hover: hover) { .reveal { opacity: 0; transition: opacity .18s ease; } .group:hover .reveal, .group:focus-visible .reveal { opacity: 1; } }
+
+  /* The main action and what is chosen: whiter, mirrored like the upper bar, with navy letters and a navy line around them. */
+  .solid, .chosen, .outline-btn.on { position: relative; color: theme('colors.brand'); border: 1px solid #fff; font-weight: 600;
+    background: linear-gradient(112deg, transparent 14%, rgb(88 106 130 / .15) 19%, rgb(88 106 130 / .04) 31%, #fff 31.6%, rgb(255 255 255 / .2) 35%, rgb(88 106 130 / .1) 35.6%, transparent 42%), radial-gradient(90% 60% at 50% 120%, #fff, transparent 75%), linear-gradient(180deg, #fff, rgb(243 246 249 / .95) 50%, rgb(227 233 240 / .95) 53%, #fdfdfe);
+    box-shadow: inset 0 2px 1.5px #fff, inset 0 -2px 2px #fff, inset 5px 0 7px -5px #fff, inset -5px 0 7px -5px #fff, inset 0 -8px 10px -7px rgb(24 59 99 / .45), 0 0 0 1.5px rgb(24 59 99 / .78), 0 2px 4px rgb(32 42 56 / .14), 0 12px 20px -9px rgb(32 42 56 / .6); }
+  .outline-btn.on:hover:not(:disabled), .solid:hover:not(:disabled) { box-shadow: inset 0 2px 1.5px #fff, inset 0 -2px 2px #fff, inset 7px 0 9px -5px #fff, inset -7px 0 9px -5px #fff, inset 0 -9px 12px -7px rgb(24 59 99 / .6), 0 0 0 2px theme('colors.brand'), 0 3px 6px rgb(32 42 56 / .16), 0 17px 26px -9px rgb(32 42 56 / .66); }
+  .solid:active:not(:disabled) { box-shadow: inset 0 3px 8px rgb(24 59 99 / .4), 0 0 0 2px theme('colors.brand'); }
+  .solid:disabled { background: rgb(255 255 255 / .4); color: theme('colors.dim'); border-color: transparent; box-shadow: 0 0 0 1px rgb(40 52 68 / .12); }
+
+  :is(a, summary, button).text-accent:not(.no-line) { text-decoration: underline; text-decoration-color: rgb(24 59 99 / .35); text-underline-offset: 4px; }
+  .link { color: theme('colors.accent'); font-weight: 500; text-decoration: underline; text-decoration-color: rgb(37 99 166 / .35); text-underline-offset: 4px; } .link:hover { text-decoration-color: currentColor; }
+}
+/* Less transparency asked for: the same shapes, solid. */
+@media (prefers-reduced-transparency: reduce) { .bar, .sheet, .glass { background: #fff; } .topbar { background: #fff; } .topbar::after { display: none; } body::before { background-image: none; } }
+@media (prefers-contrast: more) { .glass, .bar, .sheet, .outline-btn { border-color: theme('colors.muted'); } }
+
+/* The public page (pages/Landing.tsx). */
+@keyframes drip { 0% { transform: translateY(0); opacity: 0; } 25% { opacity: 1; } 75%, 100% { transform: translateY(1rem); opacity: 0; } }
+
+/* Movement: short, and only to show what changed. */
+.slide { transition: transform .2s var(--ease), width .2s var(--ease), height .2s var(--ease); }
+@keyframes appear { from { opacity: 0; transform: translateY(6px); } } .glide { animation: appear .22s var(--ease) backwards; } .sheet { animation: appear .16s var(--ease); }
+@keyframes unfold { from { clip-path: inset(0 0 var(--from, 55%) var(--side, 0) round 1.25rem); opacity: .6; } to { clip-path: inset(-3rem); opacity: 1; } }
+.truck { left: calc(100% - 2rem); }
+.press { transition: transform .14s ease, box-shadow .14s ease, background-color .14s ease, border-color .14s ease, color .14s ease; } .press:active { transform: scale(.99); }
+/* Every card answers the pointer and the keyboard in the same quiet way. Cards inside a card stay still. */
+.glass { transition: transform .15s ease; }      /* the shadow changes at once: animating it would repaint a whole box 11 times */
+@media (hover: hover) { main .glass:hover:not(.glass .glass, .still), main :is(a, button).glass:hover { transform: translateY(-2px); --cast: 0 0 0 1px rgb(40 52 68 / .2), 0 4px 7px rgb(32 42 56 / .11), 0 22px 26px -14px rgb(32 42 56 / .52); z-index: 2; } .outline-btn.press:hover:not(:disabled) { transform: translateY(-1px); } }
+main .glass:focus-within:not(.glass .glass) { z-index: 2; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } .glass:hover, .outline-btn:hover { transform: none !important; } }
+
+/* Forms */
+select.fit { field-sizing: content; }
+select { max-width: 100%; appearance: none; padding-right: 2.25rem !important; text-overflow: ellipsis; background-repeat: no-repeat; background-position: right .85rem center; background-size: 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23525866' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.2 6 8l4-3.8'/%3E%3C/svg%3E"); }
+input:not([type=range], [type=checkbox], [type=radio], [type=file], .bare), select:not(.bare), textarea { background-color: rgb(255 255 255 / .58) !important; border-color: rgb(24 59 99 / .26); box-shadow: inset 0 2px 5px -1px rgb(32 42 56 / .16), inset 0 -1.5px 1px #fff, 0 1px 0 rgb(255 255 255 / .9); transition: border-color .14s ease; } :is(input, select, textarea):not(.bare):hover:not(:disabled) { border-color: #9aa6b5; }
+input[type=range], input[type=checkbox], input[type=radio] { accent-color: theme('colors.brand'); }
+:focus-visible { outline: 2.5px solid theme('colors.accent'); outline-offset: 2px; border-radius: 6px; }
+input.bare:focus-visible { outline: 0; }      /* its frame shows the focus */
+label:has(> input.sr-only:focus-visible) { outline: 2px solid theme('colors.brand'); outline-offset: 2px; }
+
+/* Tables */
+th { @apply text-left font-medium text-muted text-xs px-3 py-2.5 border-b border-line whitespace-nowrap; }
+td { @apply px-3 py-3 border-b border-line text-sm; }
 section:has(> div > table) > div { overflow-x: auto; }
 .grid > * { min-width: 0; }
-label:has(> input.sr-only:focus-visible) { outline: 2px solid #9b82ff; outline-offset: 2px; }
-tbody tr:last-child td { border-bottom: 0; }
-input[type=range], input[type=checkbox], input[type=radio] { accent-color: #8b6cff; }
-.font-display { font-weight: 300; letter-spacing: -0.015em; }
-.hatch { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.10) 0 2px, transparent 2px 6px); }
-::selection { background: #8b6cff; color: #fff; }
-::-webkit-scrollbar { height: 10px; width: 10px; } ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .2); border-radius: 10px; }
+tbody tr:last-child :is(td, th) { border-bottom: 0; }
+main table { max-width: 100%; }
+@media (hover: hover) { tbody tr:hover { background: rgb(24 59 99 / .025); } }
+main, .sheet, header { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { main div:has(> table) { overflow-x: auto; position: relative; } }
+
+.font-display { font-weight: 650; letter-spacing: -.032em; }
+.hatch { background-image: repeating-linear-gradient(135deg, #cfd6df 0 2px, transparent 2px 6px); }
+::selection { background: #cfdeed; color: theme('colors.ink'); }
+::-webkit-scrollbar { height: 10px; width: 10px; } ::-webkit-scrollbar-thumb { background: #c5ccd6; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+.no-bar { scrollbar-width: none; } .no-bar::-webkit-scrollbar { display: none; }
 details > summary { list-style: none; } details > summary::-webkit-details-marker { display: none; }
 
-/* recharts on dark */
-.recharts-cartesian-axis-tick-value { fill: #b3b3c0; font-size: 12px; }
-.recharts-cartesian-axis-line, .recharts-cartesian-axis-tick-line { stroke: #2a2a32; }
-.recharts-legend-item-text { color: #d2d2d9 !important; }
-.recharts-default-tooltip { background: rgb(32 32 44 / .96) !important; border: 1px solid rgb(255 255 255 / .18) !important; border-radius: 14px; }
-.recharts-tooltip-label, .recharts-tooltip-item { color: #f7f7f9 !important; }
-.recharts-tooltip-cursor { fill: rgba(255,255,255,.04); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* The details of a page that already has its title above. */
+.again [data-title] { display: none; }
+
+/* Charts */
+.recharts-cartesian-axis-tick-value { fill: theme('colors.muted'); font-size: 13px; }
+.recharts-cartesian-axis-line, .recharts-cartesian-axis-tick-line { stroke: theme('colors.grid'); }
+.recharts-legend-item-text { color: theme('colors.soft') !important; }
+.recharts-default-tooltip { background: #fff !important; border: 1px solid theme('colors.edge') !important; border-radius: 12px; box-shadow: var(--lift); padding: 10px 14px !important; }
+.recharts-tooltip-label { font-weight: 600; margin-bottom: 4px !important; } .recharts-tooltip-item { font-size: .875rem; padding: 2px 0 !important; } .recharts-tooltip-item-value { font-weight: 600; }
+/* The plant that is pointed at or chosen comes forward; the others step back but can still be read. */
+.recharts-line-curve { transition: stroke-opacity .16s ease, stroke-width .16s ease; }
+.recharts-tooltip-label, .recharts-tooltip-item { color: theme('colors.ink') !important; }
+.recharts-tooltip-cursor { fill: rgb(24 59 99 / .05); }
+
+/* A column of the plant graph. */
+.column { background: linear-gradient(90deg, rgb(255 255 255 / .38), transparent 32%, rgb(0 0 0 / .1)), linear-gradient(180deg, var(--col), color-mix(in srgb, var(--col) 78%, #fff)); box-shadow: inset 0 1.5px 0 rgb(255 255 255 / .7), inset 1px 0 0 rgb(255 255 255 / .35), 0 8px 14px -8px var(--col); transition: opacity .16s ease; }
+.column.back { opacity: .5; }
+
 /* Very large text on a small screen: rows may break instead of running off the side. */
 @media (max-width: 640px) { :root[data-size='huge'] main :is(form, fieldset .flex, .flex):not(.bar):not([role=group]) { flex-wrap: wrap; } :root[data-size='huge'] main :is(input, select, fieldset, fieldset div) { max-width: 100%; min-width: 0; } :root[data-size='huge'] main .grid-cols-2:not([class*='sm:grid']):not(.keep) { grid-template-columns: minmax(0, 1fr); } }
-main table { max-width: 100%; }
-@media (max-width: 640px) { main div:has(> table) { overflow-x: auto; } }

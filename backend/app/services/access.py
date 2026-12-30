@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from ..config import get_settings
 from ..models import AppSession, AppUser, AuditLog, Dataset, Setting, UserCredential
@@ -60,12 +61,18 @@ TOOLSET = {
     "sustainability": ("Sustainability intelligence", "Energy, CO₂, water and waste per unit", "manufacturing", ("production", "operations"), True),
     "manpower": ("Manpower intelligence", "Manpower cost and productivity by state, plant and department", "financial", ("workforce",), True),
     "root_cause": ("Root cause intelligence", "Finds what lies behind downtime, late orders and rejects, and how sure that is", "manufacturing", ("production",), True),
+    "material_cover": ("Material intelligence", "Compares material stock with approved orders", "manufacturing", ("production", "capacity"), True),
+    "line_time": ("Production schedule", "Free hours per shift", "manufacturing", ("production", "capacity"), True),
+    "promise_check": ("Production schedule", "Approved orders that no longer fit", "orders", ("production", "capacity"), True),
+    "order_block": ("Order allocation", "What keeps an order from being made", "orders", ("cost", "logistics", "profit"), False),
+    "verified_savings": ("Financial validation", "Savings that finance verified", "financial", ("cost", "profit"), False),
     "plant_outage": ("Risk intelligence", "Re-plans an order without a plant", "strategic", ("cost", "capacity"), False),
 }
 DOMAIN_OF = {"production": "manufacturing", "quality": "manufacturing", "capacity": "manufacturing", "operations": "manufacturing", "cost": "financial", "profit": "financial", "logistics": "logistics", "workforce": "financial", "payroll": "financial"}
 
 DEFAULT_POLICY = {
     "enabled": False,                       # access control. Off until an administrator exists, so nobody is locked out
+    "two_person": False,                    # the person who made a proposal may not approve it
     "domains": {k: True for k in DOMAINS},
     "tools_off": [],                        # tools nobody may use through questions
     "roles": {
@@ -162,6 +169,8 @@ def set_policy(db, new: dict, actor: str) -> dict:
     p = {**old, **deepcopy(new)}
     if not isinstance(p["enabled"], bool):
         _bad("Access control must be on or off.")
+    if not isinstance(p["two_person"], bool):
+        _bad("The two-person rule must be on or off.")
     if not isinstance(p["domains"], dict) or set(p["domains"]) - set(DOMAINS) or not all(isinstance(v, bool) for v in p["domains"].values()):
         _bad("Unknown subject area.")
     p["domains"] = {**{k: True for k in DOMAINS}, **p["domains"]}
@@ -250,6 +259,29 @@ def change_user(db, u: AppUser, actor: str, role: str | None = None, plants: lis
 def build(policy: dict, role: str, owner: str, name: str, plants, controlled=True, datasets=None) -> Access:
     r = policy["roles"][role]
     return Access(owner, name, role, None if r["all_plants"] else tuple(sorted(plants or ())), frozenset(r["data"]), frozenset(r["actions"]), frozenset(policy["tools_off"]) | frozenset(r["tools_off"]), r["approval_limit"], controlled, frozenset(k for k, v in policy["domains"].items() if not v), None if datasets is None else tuple(datasets))
+
+
+# ---------------- the first tour ----------------
+TOUR_VERSION, _RANK = 1, {"not_started": 0, "in_progress": 1, "skipped": 2, "completed": 3}
+
+
+def tour(db, owner: str) -> dict:
+    row = db.get(Setting, f"tour:{owner}")
+    return row.value if row else {"status": "not_started", "version": TOUR_VERSION, "completed_at": None, "skipped_at": None}
+
+
+def set_tour(db, owner: str, status: str) -> dict:
+    """One row for each person. The state only moves forward: whoever takes the tour again and leaves it early has still finished it once."""
+    old, at = tour(db, owner), datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if _RANK[status] <= _RANK[old["status"]]:
+        return old
+    new = {**old, "status": status, "version": TOUR_VERSION, **({f"{status}_at": at} if status != "in_progress" else {})}
+    db.merge(Setting(key=f"tour:{owner}", value=new))
+    try:
+        db.commit()
+    except IntegrityError:                           # two windows of the same person at the same moment
+        db.rollback(); return tour(db, owner)
+    return new
 
 
 def token_ok(token: str | None) -> bool:
@@ -386,15 +418,22 @@ def check_limit(a: Access, value: float | None):
         raise ApiError(403, "over_limit", f"A {a.role} may approve up to ₹{a.approval_limit:,.0f}. This needs someone with a higher limit.")
 
 
+def second_person(db, maker: str | None, approver: str) -> None:
+    """Two-person rule: whoever made a proposal may not approve it. Without sign-in nobody can be told apart, so it needs sign-in."""
+    p = get_policy(db)
+    if p["enabled"] and p["two_person"] and maker and maker == approver:
+        raise ApiError(403, "second_person", "You made this proposal, so someone else has to approve it.")
+
+
 # ---------------- which request needs what ----------------
 # (methods, path pattern, action or None, data needed, may a person with assigned plants use it?)
 # The last column is True only where the whole answer is built from Filters, so the plant limit holds in the SQL itself.
 _id = r"[^/]+"
 BASE, SAFE = ("production",), ("GET", "HEAD", "OPTIONS")
 ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"), act, dat, scoped) for m, p, act, dat, scoped in (
-    ("GET", f"datasets|datasets/{_id}|settings/(?:weights|methodology|rules)|fields|recommendations/config|optimizations/config|assistant/(?:status|examples)|me|master/(?:categories|products)", None, (), True),
+    ("GET", f"datasets|datasets/{_id}|settings/(?:weights|methodology|rules|severity)|fields|recommendations/config|optimizations/config|assistant/(?:status|examples)|me|master/(?:categories|products)", None, (), True),
     ("GET", f"overview|rankings|score-why|trends|plants/{_id}/analytics|compare|products/analysis|export/(?:rankings|comparison)|export/plant/{_id}", None, BASE, True),
-    ("GET", f"simple|simple/why/{_id}|simple/(?:page|tile)/{_id}", None, BASE, True),      # the same figures in plain sentences; each part is checked again inside
+    ("GET", f"simple|simple/why/{_id}|simple/home|simple/(?:page|tile)/{_id}", None, BASE, True),      # the same figures in plain sentences; each part is checked again inside
     ("GET", "sustainability", None, ("production", "operations"), True),
     ("PUT", "sustainability/(?:factors|mode)", "edit_master", (), False),
     ("GET", "manpower", None, ("workforce",), True),
@@ -417,6 +456,7 @@ ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"),
     ("GET|POST", f"business-data/.*|versions/{_id}/undo|uploads/{_id}/corrections", "import_data", (), False),
     ("GET|POST|PUT|DELETE", "integrations.*|notifications.*|system/.*", "admin", (), False),
     ("POST", "me/password", None, (), True),
+    ("PUT", "me/tour", None, (), True),
     ("GET", "robustness/rankings", None, ("production", "cost"), False),
     ("GET", f"datasets/{_id}/quality", None, ("production", "quality", "capacity", "operations", "cost"), False),
     ("GET", "master/plants", None, (), True),
@@ -428,13 +468,24 @@ ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"),
     ("GET", f"recommendations|recommendations/{_id}|export/recommendation/{_id}", None, ("production", "quality", "capacity", "operations", "cost"), False),
     ("GET", f"(?:scenarios|optimizations|backtests)(?:/{_id})?|export/optimization/{_id}", None, ("production", "capacity", "cost"), False),
     ("POST", "recommendations|scenarios/outage|optimizations|backtests|robustness/selection", "run_analysis", ("production", "capacity", "cost"), False),
+    ("GET", f"setup|setup/{_id}|setup/{_id}/template|setup-history", None, ("production", "capacity"), False),
+    ("POST|PUT|DELETE", f"setup/{_id}(?:/{_id})?|setup-rules|setup-example", "edit_master", (), False),
+    ("GET", "schedule(?:/conflicts)?|materials", None, ("production", "capacity"), True),          # cut to the person's plants inside
+    ("GET", f"replays(?:/{_id})?", None, ("cost", "logistics"), False),
+    ("POST", "replays|replay-example", "run_analysis", ("cost", "logistics"), False),
+    ("GET", "roi", None, ("cost", "profit"), False),
+    ("POST", f"decisions/{_id}/verify", "approve_decisions", ("cost", "profit"), False),
+    ("GET", f"what-if(?:/{_id})?", None, ("capacity", "cost", "logistics"), False),
+    ("POST", f"what-if(?:/{_id}/propose)?", "run_analysis", ("capacity", "cost", "logistics"), False),
     ("GET", "allocation/options", None, (), False),
+    ("GET", "calendar", None, (), True),
+    ("PUT", "calendar", "edit_master", (), False),
     ("POST", "allocation/evaluate", None, ("cost", "logistics", "profit"), False),
     ("GET", f"orders|orders/{_id}|export/order/{_id}", None, ("cost", "logistics", "profit"), False),
     ("POST", "orders", "submit_orders", ("cost", "logistics", "profit"), False),
     ("POST", f"orders/{_id}/(?:approve|status)", "approve_orders", ("cost", "logistics", "profit"), False),
     ("GET", "profit/summary", None, ("cost", "profit"), True),
-    ("GET", "profit/(?:opportunities|shift)", None, ("cost", "profit", "logistics"), False),
+    ("GET", "profit/(?:opportunities|shift)|savings", None, ("cost", "profit", "logistics"), False),
     ("GET", "decisions", None, ("cost", "profit"), False),
     ("POST", "decisions", "approve_decisions", ("cost", "profit"), False),
     ("GET", f"decisions/{_id}/measure", None, ("cost", "profit"), False),
@@ -449,11 +500,11 @@ ROUTES: list[tuple] = [(re.compile(f"^(?:{m})$"), re.compile(f"^/api/(?:{p})$"),
     ("GET", f"assistant/runs(?:/{_id})?", "admin", (), False),
     ("GET|POST|DELETE", f"assistant/(?:ask|conversations(?:/{_id})?)", "ask", (), True),
     ("GET|POST|PUT|PATCH", r"access/.*", "admin", (), False),
-    ("PUT", "settings/(?:weights|rules)", "admin", (), False),
+    ("PUT", "settings/(?:weights|rules|severity)", "admin", (), False),
     ("POST", "admin/reset-demo", "admin", (), False),
 )]
 PAGES = {"/home": "simple", "/choose": "orders", "/my-plants": "simple", "/problems": "simple", "/more": "simple", "/add": "uploads", "/overview": "overview", "/rankings": "rankings", "/plants": "trends", "/products": "products/analysis", "/ask": "assistant/conversations", "/automations": "automations", "/approvals": "approvals", "/allocation": "orders", "/selection": "recommendations",
-         "/optimization": "optimizations", "/profit": "profit/opportunities", "/decisions": "decisions", "/backtest": "backtests", "/robustness": "robustness/rankings", "/data": "uploads", "/master": "master/compatibility", "/logistics": "logistics", "/demand": "demand", "/sustainability": "sustainability", "/maximise": "maximise", "/investments": "investments", "/manpower": "manpower", "/root-cause": "root-cause", "/investigations": "investigations"}
+         "/optimization": "optimizations", "/profit": "profit/opportunities", "/decisions": "decisions", "/backtest": "backtests", "/robustness": "robustness/rankings", "/data": "uploads", "/master": "master/compatibility", "/logistics": "logistics", "/demand": "demand", "/sustainability": "sustainability", "/maximise": "maximise", "/investments": "investments", "/manpower": "manpower", "/root-cause": "root-cause", "/investigations": "investigations", "/schedule": "schedule", "/setup": "setup", "/evidence": "roi", "/what-if": "what-if"}
 
 
 def pages(a: "Access") -> list[str]:

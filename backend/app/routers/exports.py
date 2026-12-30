@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..services import analytics as an
 from ..services import reports as rp
-from ..services import scoring as sc
 from .common import get_filters
 
 router = APIRouter(prefix="/api/export", tags=["exports"])

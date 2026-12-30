@@ -21,4 +21,4 @@ services:
       - { key: FIRST_ADMIN_NAME, sync: false }
       - { key: FIRST_ADMIN_PASSWORD, sync: false }
       - { key: AUTOMATION_TIMEZONE, value: Asia/Kolkata }
-      - { key: AUTO_SEED_DEMO, value: "true" }
+      - { key: AUTO_SEED_DEMO, value: "false" }      # demo records are never created in production, whatever this says

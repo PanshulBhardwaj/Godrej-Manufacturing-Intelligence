@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 
 from ..models import Product, ProductionRecord, PurchaseRecord, SalesRecord, StockRecord
 from . import analytics as an
+from . import bizcal
+from . import freshness as fr
 from .analytics import ApiError
 
 MIN_WEEKS, SEASON_WEEKS, HORIZON = 26, 104, 13
@@ -138,7 +140,7 @@ def stock(db: Session, dataset_id: int | None, service: float = 0.95, review_day
         raise ApiError(422, "bad_review", "Days between orders must be between 1 and 90.")
     ds = an.resolve_dataset(db, dataset_id)
     base = {"dataset": {"id": ds.id, "name": ds.name, "data_type": ds.data_type}, "service": service, "review_days": review_days}
-    last = db.scalar(select(func.max(StockRecord.date)).where(StockRecord.dataset_id == ds.id))
+    last, now = db.scalar(select(func.max(StockRecord.date)).where(StockRecord.dataset_id == ds.id)), bizcal.today()
     if not last:
         return {**base, "enough": False, "why": "No stock counts are loaded. Import a stock file under Data.", "items": []}
     rows = db.execute(select(StockRecord.item, StockRecord.product_id, StockRecord.units, StockRecord.unit_value, StockRecord.date).where(StockRecord.dataset_id == ds.id, StockRecord.date >= last - timedelta(days=35))).all()
@@ -180,13 +182,14 @@ def stock(db: Session, dataset_id: int | None, service: float = 0.95, review_day
         coming, first = opened.get(item.lower(), (0.0, None)) if not pid else (0.0, None)
         saved = bool(first and out_on and first <= out_on)               # an open purchase is promised before the stock ends
         st = "urgent" if cover is not None and cover < L and not saved else "order" if have + coming <= point else "excess" if excess > 0.15 * have else "ok"
-        items.append({**r, "status": st, "per_day": day, "days_cover": cover, "runs_out": str(out_on) if out_on else None, "lead_days": L, "safety_stock": safety, "order_point": point, "on_order": coming, "next_delivery": str(first) if first else None, "order_now": max(0.0, target - have - coming) if st in ("urgent", "order") else 0.0, "excess_units": excess, "excess_value": excess * val if val is not None else None, "unit_value": val})
+        items.append({**r, "status": st, "forecast": None if out_on is None else "past" if out_on < now else "ahead", "per_day": day, "days_cover": cover, "runs_out": str(out_on) if out_on else None, "lead_days": L, "safety_stock": safety, "order_point": point, "on_order": coming, "next_delivery": str(first) if first else None, "order_now": max(0.0, target - have - coming) if st in ("urgent", "order") else 0.0, "excess_units": excess, "excess_value": excess * val if val is not None else None, "unit_value": val})
     rank = {"urgent": 0, "order": 1, "excess": 2, "ok": 3, "unknown": 4}
     items.sort(key=lambda i: (rank[i["status"]], i.get("days_cover") or 1e9))
     vals = [i["value"] for i in items if i["value"] is not None]
+    age, lim = max(0, (now - last).days), fr.limits(db)
     ex = [i["excess_value"] for i in items if i.get("excess_value")]
-    return an._clean({**base, "enough": any(i["status"] != "unknown" for i in items), "why": None, "counted": str(last), "items": items, "value": sum(vals) if vals else None, "excess_value": sum(ex) if ex else 0.0, "unvalued": len(items) - len(vals),
-                      "notes": [f"Stock was last counted on {an_day(last)}. Movements since then are not known.", f"Safety stock is sized so that about {service:.0%} of order cycles have no shortage, using the real errors of the forecast and the spread of delivery times.",
+    return an._clean({**base, "enough": any(i["status"] != "unknown" for i in items), "why": None, "counted": str(last), "count_age_days": age, "count_state": "stale" if age > lim["stale_after"] else "aging" if age > lim["aging_after"] else "current", "items": items, "value": sum(vals) if vals else None, "excess_value": sum(ex) if ex else 0.0, "unvalued": len(items) - len(vals),
+                      "notes": [f"Stock was last counted on {an_day(last)}, {age} days ago. Movements since then are not known, so dates before today are what that count predicted, not what happened.", f"Safety stock is sized so that about {service:.0%} of order cycles have no shortage, using the real errors of the forecast and the spread of delivery times.",
                                 "Excess means more than 90 days of expected sales plus safety stock.", "Minimum order quantities, truck sizes and shelf life are not in the data, so check them before ordering.", "Purchases already ordered are counted as on their way until the promised date; late ones may not come then.", "For products, the restock time is the recorded production lead time; its spread is assumed to be a quarter of it."]})
 
 

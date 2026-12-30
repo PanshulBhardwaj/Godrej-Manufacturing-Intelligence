@@ -824,7 +824,7 @@ def subject(c: Ctx) -> dict:
     r |= {"dataset": {"name": ds["name"], "data_type": ds["data_type"]}, "end": ds["date_max"], "first": ds["date_min"]}
     if kind == "decision":
         e = x.evidence or {}
-        r |= {"title": x.title, "type": "plant" if x.category == "plant_action" else "other" if x.category in ("manpower", "procurement", "sustainability", "corrective_action") else "saving", "category": x.category, "finding": e.get("finding"), "keys": e.get("finding_keys", []), "was": e.get("per_month"), "period": e.get("period")}
+        r |= {"title": x.title, "type": "plant" if x.category == "plant_action" else "other" if x.category in ("manpower", "procurement", "sustainability", "corrective_action", "what_if") else "saving", "category": x.category, "finding": e.get("finding"), "keys": e.get("finding_keys", []), "was": e.get("per_month"), "period": e.get("period")}
     else:
         r |= {"title": f"Order {i}", "type": "order"}
     return {**r, "summary": f"{r['title']}. Question: {r['question']}"}
@@ -846,6 +846,12 @@ def _recheck_other(c: Ctx, s: dict) -> dict:
         if not x:
             return {"points": ["Calculated again on all records, this problem no longer appears."], "tables": [], "facts": [], "summary": "It is no longer found."}
         return {"points": [*x["text"], f"Evidence: {x['status_label']}. {x['why']}", *([x["baseline"]] if x["baseline"] else []), *x["limits"]], "tables": [{"title": "How it was worked out", "columns": ["Calculation"], "rows": [[v] for v in x["calculations"]]}], "facts": [], "summary": x["text"][0] if x["text"] else x["title"]}
+    if s["category"] == "what_if":
+        from . import disrupt
+        _, rid, i = (s["finding"] or "what-if:0:0").split(":")
+        old = disrupt.one(c.db, int(rid))["scenarios"][int(i)]
+        new = disrupt.compare(c.db, c.dataset_id, [disrupt.asked(c.db, int(rid), int(i))], "analysis", keep=False)["scenarios"][0]
+        return {"points": [f"Worked out again on today's orders and set-up. {new['text']}", f"When it was proposed: {old['text']}"], "tables": [{"title": "Orders", "columns": ["Order", "Product", "Delivered", "Result"], "rows": [[r["order_id"] or "new", r["product"], (r["after"] or {}).get("delivery") or "not possible", r["state"]] for r in new["orders"]]}], "facts": [], "summary": new["text"]}
     if s["category"] == "manpower":
         o = next((x for x in manpower.opportunities(c.db, c.dataset_id)["items"] if x["key"] == s["finding"]), None)
         if o:
@@ -905,7 +911,9 @@ def recheck(c: Ctx) -> dict:
     req = {**(o.request or {}), "dataset_id": o.dataset_id}
     for k in ("start_date", "due_date"):
         req[k] = date.fromisoformat(req[k]) if req.get(k) else None
-    req["start_date"] = o.start_date
+    if req["due_date"] and req["due_date"] < A.bizcal.today():
+        return {"points": [f"The delivery date, {_day(req['due_date'].isoformat())}, has passed, so the order cannot be planned as asked. Reject it and make a new one with a new date."], "tables": [], "facts": [], "fresh": None, "summary": "The delivery date has passed."}
+    req["start_date"] = max(o.start_date, A.bizcal.today())
     fresh = al.allocate(c.db, req, exclude_order=o.id)
     rows, pts, base = [], [], (fresh.get("plan") or {}).get("landed")
     def add(name, r):
@@ -1006,5 +1014,6 @@ ANALYSIS = Workflow(
 from .workflows_ops import OPS  # noqa: E402 - these build on the helpers above
 from .workflows_people import PEOPLE  # noqa: E402
 from .workflows_causes import CAUSES  # noqa: E402
+from .workflows_plan import PROMISE  # noqa: E402
 
-WORKFLOWS = {w.key: w for w in (PLANT, LEAK, ORDER, *OPS, *PEOPLE, *CAUSES, ANALYSIS)}
+WORKFLOWS = {w.key: w for w in (PLANT, LEAK, ORDER, PROMISE, *OPS, *PEOPLE, *CAUSES, ANALYSIS)}

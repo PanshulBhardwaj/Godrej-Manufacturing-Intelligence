@@ -80,23 +80,25 @@ def all_lanes(db: Session) -> dict[int, dict[int, dict]]:
 
 
 def _lanes(dest: Destination, a: dict, profiles, stored, public: bool = False) -> dict[int, dict]:
+    """distance_km belongs to the freight price. road_km is the best distance known for the route, whichever price is used; CO2 is worked out from it."""
     out = {}
     for pf in profiles:
         if pf.latitude is None or pf.longitude is None:
             continue
-        found = pr.find(pf.latitude, pf.longitude, dest.latitude, dest.longitude) if public else None
+        known = pr.find(pf.latitude, pf.longitude, dest.latitude, dest.longitude)
+        found = known if public else None
         if found:
             km, rupees, kind, note = found
-            out[pf.plant_id] = {"mode": "Road", "distance_km": float(km), "freight_per_truck": money(rupees), "loading_per_truck": money(a["loading_per_truck"]), "transit_days": max(1, math.ceil(km / a["km_per_day"])),
+            out[pf.plant_id] = {"mode": "Road", "distance_km": float(km), "road_km": float(km), "freight_per_truck": money(rupees), "loading_per_truck": money(a["loading_per_truck"]), "transit_days": max(1, math.ceil(km / a["km_per_day"])),
                                 "data_class": "public", "source": f"{'Published' if kind == 'near' else 'Worked out from published'} market prices, {pr.READ_ON}. {note}"}
             continue
         km = haversine(pf.latitude, pf.longitude, dest.latitude, dest.longitude) * a["road_factor"]
         km = max(km, LOCAL_KM)
-        out[pf.plant_id] = {"mode": "Road", "distance_km": km, "freight_per_truck": money(km * a["rate_per_truck_km"]),
+        out[pf.plant_id] = {"mode": "Road", "distance_km": km, "road_km": float(known[0]) if known else km, "freight_per_truck": money(km * a["rate_per_truck_km"]),
                             "loading_per_truck": money(a["loading_per_truck"]), "transit_days": max(1, math.ceil(km / a["km_per_day"])),
                             "data_class": "estimated", "source": "Estimated from coordinates and freight assumptions"}
     for ln in stored:
-        out[ln.plant_id] = {"mode": ln.mode, "distance_km": ln.distance_km, "freight_per_truck": money(ln.freight_per_truck),
+        out[ln.plant_id] = {"mode": ln.mode, "distance_km": ln.distance_km, "road_km": ln.distance_km, "freight_per_truck": money(ln.freight_per_truck),
                             "loading_per_truck": money(ln.loading_per_truck), "transit_days": ln.transit_days,
                             "data_class": ln.data_class, "source": ln.source or "Stored lane"}
     return out

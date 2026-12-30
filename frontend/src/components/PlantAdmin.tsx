@@ -12,7 +12,7 @@ const ACTIONS: Record<string, [string, string][]> = {
 const EMPTY = { code: '', name: '', location: '', state: '', region: '', capabilities: '', registered: '', address: '', latitude: '', longitude: '', shifts: '' }
 const num = (v: string) => v === '' ? null : Number(v)
 
-function Editor({ plant, onClose, onSaved }: { plant: any | null; onClose: () => void; onSaved: (id?: number) => void }) {
+function Editor({ plant, onSaved }: { plant: any | null; onSaved: (id?: number) => void }) {
   const { products, refreshDatasets } = useApp()
   const prof = useFetch<any>(plant ? `/api/master/plants/${plant.id}/profile` : null)
   const comp = useFetch<any[]>(plant ? '/api/master/compatibility' : null)
@@ -38,13 +38,13 @@ function Editor({ plant, onClose, onSaved }: { plant: any | null; onClose: () =>
       {F('address', 'Address')}
       <Btn onClick={save} disabled={busy || !f.code || !f.name}>{plant ? 'Save changes' : 'Save as draft'}</Btn>
       {plant && <>
-        <div><h3 className="font-display text-xl mb-2">Products it can make</h3>
+        <div><h3 className="font-display text-xl mb-2">Products It Can Make</h3>
           {mine.length ? <table className="w-full"><tbody>{mine.map(c => <tr key={c.id}><td>{c.product}</td><td className="text-right">{c.daily_capacity_units != null ? `${fmt(c.daily_capacity_units)} per day` : 'No capacity set'}</td><td><Badge tone={c.is_compatible && c.approval_status !== 'Not approved' ? 'green' : 'slate'}>{c.is_compatible ? c.approval_status : 'Not compatible'}</Badge></td></tr>)}</tbody></table> : <p className="text-sm text-muted">None yet.</p>}
           <div className="flex flex-wrap gap-2 mt-3 items-end">
             <Field id="pl-prod" label="Product"><Select id="pl-prod" value={add.product_id} onChange={e => setAdd({ ...add, product_id: e.target.value })}><option value="">Select…</option>{products.filter(p => !mine.some(c => c.product_id === p.id)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
             <Field id="pl-cap" label="Capacity (units per day)"><Input id="pl-cap" type="number" min={1} className="w-36" value={add.cap} onChange={e => setAdd({ ...add, cap: e.target.value })} /></Field>
             <Btn kind="ghost" disabled={busy || !add.product_id || !(Number(add.cap) > 0)} onClick={() => run(async () => { await api('/api/master/compatibility', { body: { plant_id: plant.id, product_id: Number(add.product_id), daily_capacity_units: Number(add.cap) } }); setAdd({ product_id: '', cap: '' }) })}>Add product</Btn></div></div>
-        {prof.data && <div><h3 className="font-display text-xl mb-2">Ready to activate?</h3>
+        {prof.data && <div><h3 className="font-display text-xl mb-2">Ready to Activate?</h3>
           <ul className="space-y-1.5 text-sm">{prof.data.checks.map((c: any) => <li key={c.key} className="flex items-center gap-2">{c.ok ? <Check size={15} className="text-good" /> : <CircleDashed size={15} className="text-warn" />}{c.label}{!c.required && !c.ok && <span className="text-xs text-muted">(optional)</span>}</li>)}</ul>
           <div className="flex gap-2 mt-4">{(ACTIONS[prof.data.status] || []).map(([a, l]) => <Btn key={a} kind={a === 'activate' ? 'primary' : 'ghost'} disabled={busy || (a === 'activate' && !prof.data.can_activate)} onClick={() => run(async () => { await api(`/api/master/plants/${plant.id}/lifecycle`, { body: { action: a } }); onSaved(plant.id) })}>{l}</Btn>)}</div>
           <p className="text-xs text-muted mt-3">Deactivating or archiving never deletes production history. A new plant is scored once it has production records.</p></div>}
@@ -61,12 +61,12 @@ export default function PlantAdmin() {
   const list = data.filter(p => arch || p.status !== 'Archived'), hidden = data.filter(p => p.status === 'Archived').length
   const cur = typeof edit === 'number' ? data.find(p => p.id === edit) : null
   return (
-    <Card title="Plants" action={<Btn onClick={() => setEdit('new')}><Plus size={15} />Add new plant</Btn>}>
-      <table className="w-full"><thead><tr><th>ID</th><th>Plant</th><th>Location</th><th>Capabilities</th><th className="text-right">Total capacity per day</th><th>Status</th><th>Origin</th><th></th></tr></thead>
+    <Card title="Plants" info={'Demo plants are real GCPL locations. Their capabilities and capacities are demonstration assumptions, not Godrej data.'} action={<Btn onClick={() => setEdit('new')}><Plus size={15} />Add new plant</Btn>}>
+      <table className="w-full"><thead><tr><th>ID</th><th>Plant</th><th>Location</th><th>Capabilities</th><th className="text-right">Total Capacity per Day</th><th>Status</th><th>Origin</th><th></th></tr></thead>
         <tbody>{list.map(p => <tr key={p.id}><td>{p.code}</td><td className="font-medium">{p.name}</td><td>{[p.location, p.state].filter(Boolean).join(', ') || '–'}</td><td className="text-muted">{(p.capabilities || []).join(', ') || '–'}</td><td className="text-right">{fmt(p.registered_capacity_units_per_day)}</td>
-          <td><Badge tone={TONE[p.status] || 'slate'}>{p.status}</Badge></td><td>{p.is_demo ? <Badge tone="amber">demo</Badge> : <Badge>user</Badge>}</td><td><Btn kind="ghost" onClick={() => setEdit(p.id)}>Manage</Btn></td></tr>)}</tbody></table>
-      {hidden > 0 && <button className="text-xs text-accent underline mt-3" onClick={() => setArch(!arch)}>{arch ? 'Hide' : 'Show'} archived plants ({hidden})</button>}
-      <p className="text-xs text-muted mt-3">Demo plants are real GCPL locations. Their capabilities and capacities are demonstration assumptions, not Godrej data.</p>
-      <Drawer open={edit !== null} onClose={() => setEdit(null)} title={edit === 'new' ? 'Add new plant' : cur?.name}>{edit !== null && <Editor key={String(edit)} plant={cur ?? null} onClose={() => setEdit(null)} onSaved={id => { reload(); if (id && edit === 'new') setTimeout(() => setEdit(id), 300) }} />}</Drawer>
+          <td><Badge tone={TONE[p.status] || 'slate'}>{p.status}</Badge></td><td>{p.is_demo ? <Badge>demo</Badge> : <Badge>user</Badge>}</td><td><Btn kind="ghost" onClick={() => setEdit(p.id)}>Manage</Btn></td></tr>)}</tbody></table>
+      {hidden > 0 && <button className="text-xs link mt-3" onClick={() => setArch(!arch)}>{arch ? 'Hide' : 'Show'} archived plants ({hidden})</button>}
+      
+      <Drawer open={edit !== null} onClose={() => setEdit(null)} title={edit === 'new' ? 'Add new plant' : cur?.name}>{edit !== null && <Editor key={String(edit)} plant={cur ?? null} onSaved={id => { reload(); if (id && edit === 'new') setTimeout(() => setEdit(id), 300) }} />}</Drawer>
     </Card>)
 }
