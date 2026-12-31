@@ -225,10 +225,12 @@ def compare(db: Session, dataset_id: int | None, scenarios: list[dict], actor: s
         worth = [n["value"] for n in hit if n["value"]] + [b["value"] for _, b in gone if b and b["ok"] and b["value"]]
         fr = [res[o["id"]]["freight"] - normal[o["id"]]["freight"] for o in more if res[o["id"]]["ok"] and normal[o["id"]]["ok"]]
         cost = [r["cost_change"] for r in rows if r["cost_change"] is not None]
+        sales = [res[o["id"]]["value"] - normal[o["id"]]["value"] for o in more if res[o["id"]]["ok"] and normal[o["id"]]["ok"] and res[o["id"]]["value"] is not None and normal[o["id"]]["value"] is not None]
+        sales = sum(sales) if any(c["type"] == "demand" for c in sc["cases"]) and sales and len(sales) == len(cost) else None
         cnt = lambda k: sum(r["state"] == k for r in rows)
         out.append({"name": sc["name"].strip(), "problem": words, "allow_overtime": sc["allow_overtime"], "extra_days": sc["extra_days"], "orders": rows, "touched": len(todo), "not_touched": len(info) - len(todo), "not_planned": len(cut), "late": cnt("late"), "impossible": cnt("impossible"), "later": cnt("later"), "moved": cnt("moved"),
-                    "cost_change": sum(cost) if cost else (0.0 if not rows else None), "cost_known": len(cost), "units": sum(r["quantity"] for r in rows), "at_risk_value": sum(worth) if worth else (0.0 if not hit and not gone else None), "extra_freight": sum(fr) if fr else None,
-                    "normal_again": max((r["after"]["delivery"] for r in rows if r["after"] and r["state"] in ("late", "later")), default=None), "new_order_cost": sum(res[r["id"]]["landed"] for r in rush if res[r["id"]]["ok"]) if rush else None, "text": _say(words, rows, cost, len(cut), moved_for_rush)})
+                    "cost_change": sum(cost) if cost else (0.0 if not rows else None), "cost_known": len(cost), "sales_change": sales, "units": sum(r["quantity"] for r in rows), "at_risk_value": sum(worth) if worth else (0.0 if not hit and not gone else None), "extra_freight": sum(fr) if fr else None,
+                    "normal_again": max((r["after"]["delivery"] for r in rows if r["after"] and r["state"] in ("late", "later")), default=None), "new_order_cost": sum(res[r["id"]]["landed"] for r in rush if res[r["id"]]["ok"]) if rush else None, "text": _say(words, rows, cost, len(cut), moved_for_rush, sales, any(c["type"] == "demand" for c in sc["cases"]))})
     best = min(range(len(out)), key=lambda i: (out[i]["impossible"], out[i]["late"], out[i]["cost_change"] if out[i]["cost_change"] is not None else 1e18)) if len(out) > 1 else None
     res = an._clean({"kind": KIND, "dataset": {"id": ds.id, "name": ds.name, "data_type": ds.data_type}, "today": today.isoformat(), "open_orders": len(info), "scenarios": out, "best": best,
                      "best_text": f"“{out[best]['name']}” has the fewest late orders, and then the lowest extra cost." if best is not None else None,
@@ -239,14 +241,16 @@ def compare(db: Session, dataset_id: int | None, scenarios: list[dict], actor: s
     return {**res, "id": x.id, "created_at": x.created_at.isoformat()}
 
 
-def _say(words, rows, cost, cut, gave_way) -> str:
+def _say(words, rows, cost, cut, gave_way, sales=None, demand=False) -> str:
     if not rows:
         return "No open order is touched. There is nothing to move."
     n, late, no = len(rows), sum(r["state"] == "late" for r in rows), sum(r["state"] == "impossible" for r in rows)
     t = f"{n} order{'s' if n > 1 else ''} had to be planned again. " + ("All can still be on time." if not late and not no else " ".join(x for x in (f"{late} would be late." if late else "", f"{no} cannot be made at all." if no else "") if x))
     if gave_way:
         t += " Other open orders were planned again to make room for the urgent one."
-    if cost and abs(sum(cost)) >= 1:
+    if demand and cost and abs(sum(cost)) >= 1:
+        t += f" Making and sending the changed quantity costs {al.inr(abs(sum(cost)))} {'more' if sum(cost) > 0 else 'less'}" + (f", and brings {al.inr(abs(sales))} {'more' if sales > 0 else 'less'} in sales" if sales else "") + "."
+    elif cost and abs(sum(cost)) >= 1:
         t += f" The problem costs about {al.inr(abs(sum(cost)))} {'more' if sum(cost) > 0 else 'less'}."
     return t + (f" {cut} less urgent orders were left where they are." if cut else "")
 

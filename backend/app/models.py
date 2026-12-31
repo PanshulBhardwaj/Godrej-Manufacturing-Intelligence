@@ -248,7 +248,7 @@ class CustomerOrder(Base):
 
 class OrderAllocation(Base):
     __tablename__ = "order_allocations"
-    __table_args__ = (Index("ix_oa_plant", "plant_id"),)
+    __table_args__ = (Index("ix_oa_plant", "plant_id"), Index("ix_oa_order", "order_id"))
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("customer_orders.id"))
     plant_id: Mapped[int] = mapped_column(ForeignKey("plants.id"))
@@ -277,6 +277,7 @@ class CapacityLock(Base):
 class Decision(Base):
     """Closed loop: recommendation -> human decision -> actual outcome."""
     __tablename__ = "decisions"
+    __table_args__ = (Index("ix_decisions_ds_status", "dataset_id", "status"), Index("ix_decisions_order", "order_id"))
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(300))
     category: Mapped[str] = mapped_column(String(40))

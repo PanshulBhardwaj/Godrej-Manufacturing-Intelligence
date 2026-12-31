@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import or_, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from ..models import (AuditLog, DataCorrection, DatasetVersion, EnvironmentRecord, ImportMapping, Plant, Product, PurchaseRecord, ProductionRecord, SalesRecord, StockRecord,
@@ -390,12 +390,12 @@ def template(db: Session, kind: str, fmt: str) -> tuple[bytes, str, str]:
 
 
 # ---------------- versions ----------------
-def totals(db: Session, dataset_id: int, kind: str) -> dict:
+def totals(db: Session, dataset_id: int, kind: str, without_upload: int | None = None) -> dict:
     m = MODELS[kind]
     day = m.order_date if kind == "purchases" else getattr(m, KINDS[kind]["first"]) if kind in ev.KINDS else m.date
     col = getattr(m, {"production": "produced_qty"}.get(kind) or KINDS[kind]["total"])
     extra = [func.sum(m.total_cost)] if kind == "production" else []
-    r = db.execute(select(func.count(m.id), func.min(day), func.max(day), func.sum(col), *extra).where(m.dataset_id == dataset_id)).one()
+    r = db.execute(select(func.count(m.id), func.min(day), func.max(day), func.sum(col), *extra).where(m.dataset_id == dataset_id, *([or_(m.upload_id.is_(None), m.upload_id != without_upload)] if without_upload else []))).one()
     return {"rows": r[0], "from": str(r[1])[:10] if r[1] else None, "to": str(r[2])[:10] if r[2] else None, "total": float(r[3] or 0), **({"cost": float(r[4] or 0)} if extra else {})}
 
 
@@ -407,8 +407,14 @@ def add_version(db: Session, dataset_id: int, kind: str, action: str, upload_id:
 
 
 def import_rows(db: Session, up: UploadBatch, kind: str, df: pd.DataFrame, mapping: dict, dataset_id: int, approved: list[str], actor: str, edits: list[dict] | None = None) -> dict:
+    from . import allocation as al
     ds = an.resolve_dataset(db, dataset_id)
-    v = check(db, kind, df, mapping, ds.id, edits, approved)
+    m, ds_id = KINDS[kind]["model"], ds.id
+    rows_now = lambda: tuple(db.execute(select(func.count(m.id), func.max(m.id)).where(m.dataset_id == ds_id)).one())
+    seen, v = rows_now(), check(db, kind, df, mapping, ds_id, edits, approved)
+    al.reserve(db, ds_id)                    # read first, then one import at a time, and a second look if the data changed meanwhile
+    if rows_now() != seen:
+        v = check(db, kind, df, mapping, ds_id, edits, approved)
     if not v["good"]:
         raise ApiError(422, "nothing_to_import", "There are no usable rows in this file.")
     need = {a["id"] for a in v["approvals"] if not a.get("optional")} - set(approved)
@@ -436,7 +442,7 @@ def import_rows(db: Session, up: UploadBatch, kind: str, df: pd.DataFrame, mappi
     remember(db, kind, df.columns, mapping, actor)
     db.flush()
     ver = add_version(db, ds.id, kind, "import", up.id, before, actor, len(rows))
-    db.add(AuditLog(action="business_data_import", actor=actor, detail={"kind": kind, "upload_id": up.id, "dataset_id": ds.id, "rows": len(rows)}))
+    db.add(AuditLog(action="business_data_import", actor=actor, detail={"kind": kind, "upload_id": up.id, "dataset_id": ds.id, "rows": len(rows), "version": ver.number}))
     au.emit(db, KINDS[kind]["event"], f"{kind}:{up.id}", ds.id, {"upload_id": up.id}, actor)
     db.commit(); au.ENGINE.wake.set()
     return {"dataset_id": ds.id, "imported": len(rows), "refused": v["refused"], "corrections": len(v["corrections"]) + len(v["by_hand"]), "version": ver.number, "warnings": len(v.get("warnings", [])), "machines_added": machines, "reasons": v.get("reasons")}
@@ -487,9 +493,12 @@ def undo_block(db: Session, v: DatasetVersion) -> str | None:
 
 
 def undo(db: Session, version_id: int, reason: str, actor: str) -> dict:
+    from . import allocation as al
     v = db.get(DatasetVersion, version_id)
     if not v:
         raise ApiError(404, "version_not_found", "That version does not exist.")
+    al.reserve(db, v.dataset_id)
+    v = db.get(DatasetVersion, version_id, populate_existing=True)
     no = undo_block(db, v)
     if no:
         raise ApiError(409, "cannot_undo", no)
@@ -503,7 +512,7 @@ def undo(db: Session, version_id: int, reason: str, actor: str) -> dict:
     db.flush(); db.expire_all()
     new = add_version(db, v.dataset_id, v.kind, "undo", v.upload_id, before, actor, -n)
     new.summary = {**new.summary, "undoes": v.number, "reason": reason.strip()[:500]}
-    db.add(AuditLog(action="dataset_undo", actor=actor, detail={"version": v.number, "dataset_id": v.dataset_id, "rows": n, "reason": reason[:300]}))
+    db.add(AuditLog(action="dataset_undo", actor=actor, detail={"version": v.number, "dataset_id": v.dataset_id, "rows": n, "reason": reason[:300], "new_version": new.number}))
     au.emit(db, "dataset.imported" if v.kind == "production" else KINDS[v.kind]["event"], f"undo:{v.id}", v.dataset_id, {"undone": v.id}, actor)
     db.commit(); au.ENGINE.wake.set()
     return {"removed": n, "version": new.number}

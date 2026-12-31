@@ -64,7 +64,7 @@ A question on the Ask page is answered by fixed calculations. A language model i
 
 Never commit `.env`, and never paste a key into a chat.
 
-**Database.** Tables are created at the first start. With PostgreSQL in production, `alembic upgrade head` runs at each start. Updates only add tables. SQLite is copied to `backend/backups` every day.
+**Database.** Tables are created at the first start. With PostgreSQL in production, `alembic upgrade head` runs at each start. Updates only add tables. SQLite is copied to `backend/backups` every day. An existing SQLite database gets new indexes only through `alembic upgrade head` (in `backend`, after a backup); without them the app gives the same answers, only slower with many orders.
 
 **Sign-in and roles.** Development and demo start open: everyone who can reach the app is an administrator. Add people under Settings and require sign-in before anyone else uses it. Roles: CEO / Executive, Plant Manager (own plants only), Finance Manager, Operations Manager, Administrator. A person's role decides which figures reach the browser at all. Optional: approval limits, and a two-person rule.
 

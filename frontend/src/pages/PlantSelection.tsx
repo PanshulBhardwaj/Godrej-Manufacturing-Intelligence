@@ -54,6 +54,8 @@ function Results({ res }: { res: any }) {
         </div>
       ) : <div className="bg-warn/15 border border-warn/30 rounded-xl p-4 text-sm text-warn" role="alert"><div className="font-semibold mb-1">No plant can be recommended</div>{res.message}</div>}
 
+      {res.notices?.length > 0 && <div role="note" className="border border-warn/30 rounded-xl p-4 text-sm text-warn space-y-1">{res.notices.map((n: string) => <p key={n}>{n}</p>)}</div>}
+
       {res.ranking.length > 0 && <Card title={`Product-specific ranking (${res.ranking.length} feasible plant${res.ranking.length > 1 ? 's' : ''})`}>
         <div className="overflow-x-auto"><table className="w-full">
           <thead><tr><th></th><th>Plant</th><th>Suitability</th><th>Est. Cost</th><th>Free Capacity / Day</th><th>Time and Delivery</th><th>Quality</th></tr></thead>

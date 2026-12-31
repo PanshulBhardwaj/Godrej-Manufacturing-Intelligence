@@ -28,6 +28,7 @@ from ..services.allocation import inr
 from ..services.analytics import ApiError
 from ..services.workflows import ORDER_COLUMNS
 from .common import AdminDep, current
+from .data import safe_zip
 
 router = APIRouter(prefix="/api", tags=["automation"])
 
@@ -164,6 +165,10 @@ class SettingsIn(BaseModel):
 @router.put("/automations/{key}")
 def configure(key: str, b: SettingsIn, request: Request, db: Session = Depends(get_db), actor: str = AdminDep):
     wf, a = _auto(db, key)
+    if key not in _may(request):
+        raise ApiError(403, "not_allowed", "Your role does not include the figures in this automation.")
+    say = lambda: {k: getattr(a, k) for k in ("enabled", "on_events", "schedule", "config")}
+    old = say()
     if b.config is not None:
         a.config = {**(a.config or {}), **au.check_config(wf, b.config)}
     if b.schedule is not None:
@@ -177,7 +182,7 @@ def configure(key: str, b: SettingsIn, request: Request, db: Session = Depends(g
     if b.schedule is not None or b.enabled:        # start counting from now: switching on never replays missed slots
         a.next_run_at = au.next_slot(a.schedule, au.now_utc()) if wf.scheduled else None
     a.updated_at, a.updated_by = au.now_utc(), actor
-    db.add(AuditLog(action="automation_settings", detail={"automation": key, **b.model_dump(exclude_none=True)}, actor=actor))
+    db.add(AuditLog(action="automation_settings", detail={"automation": key, **b.model_dump(exclude_none=True), "before": old, "after": say()}, actor=actor))
     db.commit()
     return automation(key, request, db)
 
@@ -187,8 +192,10 @@ class RunIn(BaseModel):
 
 
 @router.post("/automations/{key}/run", status_code=202)
-def run(key: str, b: RunIn, db: Session = Depends(get_db), actor: str = AdminDep):
+def run(key: str, b: RunIn, request: Request, db: Session = Depends(get_db), actor: str = AdminDep):
     _auto(db, key)
+    if key not in _may(request):
+        raise ApiError(403, "not_allowed", "Your role does not include the figures in this automation.")
     r, already = au.run_now(db, key, b.dataset_id, None, actor)
     return {**au.run_view(r, au.dataset_names(db)), "already_running": already}
 
@@ -394,7 +401,7 @@ def submit_order(b: SubmitIn, db: Session = Depends(get_db), actor: str = AdminD
     """Used by the form, and by any other system that can send an order. Send a `reference` so a repeated message is recognised."""
     ds = an.resolve_dataset(db, b.dataset_id)
     o, seen = _receive(db, ds.id, b.model_dump(exclude={"dataset_id", "source"}), b.source, actor)
-    db.commit(); au.ENGINE.wake.set()
+    db.add(AuditLog(action="order_received", detail={"inbox_id": o.id, "source": o.source, "reference": o.reference, "already_received": seen}, actor=actor)); db.commit(); au.ENGINE.wake.set()
     return {**_inbox(db, o), "already_received": seen}
 
 
@@ -406,24 +413,27 @@ def correct_order(oid: int, b: OrderIn, db: Session = Depends(get_db), actor: st
         raise ApiError(404, "not_found", "That order is not in the inbox.")
     if o.order_id:
         raise ApiError(409, "already_planned", "This order already has a recommendation.")
-    o.raw, o.status, o.issues = {**o.raw, **b.model_dump(exclude={"reference"})}, "received", []
+    old, new = o.raw, b.model_dump(exclude={"reference"})
+    o.raw, o.status, o.issues = {**old, **new}, "received", []
     n = db.scalar(select(func.count(AutomationRun.id)).where(AutomationRun.automation == "order_processing", AutomationRun.input["inbox_id"].as_integer() == oid)) + 2
     au.emit(db, "order.received", f"order:{oid}:{n}", o.dataset_id, {"inbox_id": oid}, actor)
-    db.add(AuditLog(action="order_corrected", detail={"inbox_id": oid}, actor=actor)); db.commit(); au.ENGINE.wake.set()
+    db.add(AuditLog(action="order_corrected", detail={"inbox_id": oid, "before": {k: old.get(k) for k in new if old.get(k) != new[k]}, "after": {k: v for k, v in new.items() if old.get(k) != v}}, actor=actor)); db.commit(); au.ENGINE.wake.set()
     return _inbox(db, o)
 
 
 @router.post("/order-inbox/upload", status_code=201)
-async def upload_orders(file: UploadFile = File(...), dataset_id: int | None = None, db: Session = Depends(get_db), actor: str = AdminDep):
+def upload_orders(file: UploadFile = File(...), dataset_id: int | None = None, db: Session = Depends(get_db), actor: str = AdminDep):
     """One row per order. Columns are recognised by name; the file itself is not kept."""
     import tempfile
     from pathlib import Path
     s, ext = get_settings(), Path(file.filename or "").suffix.lower()
     if ext not in ing.ALLOWED_EXT:
         raise ApiError(415, "unsupported_format", "Upload a CSV or Excel file.")
-    data = await file.read(s.max_upload_mb * 1024 * 1024 + 1)
+    data = file.file.read(s.max_upload_mb * 1024 * 1024 + 1)
     if len(data) > s.max_upload_mb * 1024 * 1024:
         raise ApiError(413, "file_too_large", f"The file is larger than {s.max_upload_mb} MB.")
+    if ext == ".xlsx":
+        safe_zip(data)
     ds = an.resolve_dataset(db, dataset_id)
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / f"orders{ext}"
@@ -571,11 +581,12 @@ def briefing(request: Request, dataset_id: int | None = None, db: Session = Depe
     for r in recent:
         if r.status in ("succeeded", "partial") and r.automation in au.workflows():
             n = au.workflows()[r.automation].name; ran[n] = ran.get(n, 0) + 1
-    ds_all = [d for d in db.scalars(select(Decision).where(Decision.dataset_id == ds.id)) if d.category != "manpower" or "workforce" in current(request).data]
-    doing = [d for d in ds_all if d.status in ("approved", "in_progress")]
-    today = au.today()
-    work = {"count": len(doing), "expected": sum(savings.view(d)["per_year"] or 0 for d in doing) or None, "overdue": sum(bool(d.due_date and d.due_date < today) for d in doing), "waiting_value": max((savings.view(d)["per_year"] or 0 for d in ds_all if d.status == "proposed"), default=0) or None,
-            "achieved": sum(d.actual_saving for d in ds_all if d.status == "completed" and d.actual_saving is not None) if any(d.status == "completed" and d.actual_saving is not None for d in ds_all) else None}
+    live, ended = savings.of_dataset(db, ds.id, "workforce" in current(request).data)
+    doing = [d for d in live if d.status in savings.RUNNING]
+    today, ver = au.today(), savings.checks(db)
+    done = [v for d in ended if (v := savings.realised(d, ver)) is not None]
+    work = {"count": len(doing), "expected": savings.together(doing), "overdue": sum(bool(d.due_date and d.due_date < today) for d in doing), "waiting_value": max((savings.view(d)["per_year"] or 0 for d in live if d.status == "proposed"), default=0) or None,
+            "achieved": sum(done) if done else None}
     if work["overdue"]:
         todo.append({"text": f"{work['overdue']} approved {'action is' if work['overdue'] == 1 else 'actions are'} past the finish date.", "to": "/decisions"})
     todo += [{"text": f"{w['new'][0]}.", "to": w["to"]} for w in watch if w["new"] and w["key"] in ("stock_watch", "sustainability", "manpower_cost", "data_quality")]

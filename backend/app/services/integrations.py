@@ -39,8 +39,11 @@ def check(db: Session, v: dict) -> dict:
     if v.get("secret_env") and not re.fullmatch(r"INTEGRATION_[A-Z0-9_]{1,60}", v["secret_env"]):
         raise ApiError(422, "bad_secret_name", "The name of the secret must start with INTEGRATION_. Put the secret itself in the server's environment, never here.")
     if v["adapter"] == "https":
-        u, ok = urlparse(v["address"]), {h.strip().lower() for h in s.integration_hosts.split(",") if h.strip()}
-        host = f"{u.hostname}:{u.port}" if u.port else u.hostname
+        ok = {h.strip().lower() for h in s.integration_hosts.split(",") if h.strip()}
+        try:
+            u = urlparse(v["address"]); host = f"{u.hostname}:{u.port}" if u.port else u.hostname
+        except ValueError:
+            raise ApiError(422, "bad_address", "This address is not written correctly.") from None
         if u.username or u.password:
             raise ApiError(422, "secret_in_address", "Do not put a name or password in the address.")
         if not host or host.lower() not in ok:
@@ -95,12 +98,14 @@ def _fetch(i: Integration) -> tuple[bytes, str]:
     return data, "download.csv"
 
 
-def sync(db: Session, i: Integration, actor: str) -> IntegrationRun:
-    """One attempt. It always leaves a record, and it imports only when no person needs to look first."""
+def sync(db: Session, i: Integration, actor: str, before_import=lambda: None) -> IntegrationRun:
+    """One attempt. It always leaves a record, and it imports only when no person needs to look first. `before_import` can stop it by raising an ApiError."""
     s, up = get_settings(), None
     try:
         check(db, {k: getattr(i, k) for k in ("system", "kind", "adapter", "address", "secret_env", "dataset_id")})       # the allowed list may have changed since it was saved
         data, name = _fetch(i)
+        if name.lower().endswith(".xlsx"):
+            ing.safe_zip(data)
         sha = ing.sha256(data)
         if db.scalar(select(UploadBatch.id).where(UploadBatch.sha256 == sha, UploadBatch.dataset_id == i.dataset_id, UploadBatch.status == "imported")):
             r = IntegrationRun(integration_id=i.id, status="nothing_new", detail="The file is the same as last time.")
@@ -110,7 +115,7 @@ def sync(db: Session, i: Integration, actor: str) -> IntegrationRun:
             up = UploadBatch(file_name=f"{i.name}: {name}"[:200], stored_path=str(path), sha256=sha, uploaded_by=actor, dataset_id=None)
             db.add(up); db.flush()
             df, _ = ing.read_table(str(path), None, s.max_upload_rows)
-            up.row_count = len(df); db.commit()
+            up.row_count = len(df); db.add(AuditLog(action="file_upload", actor=actor, detail={"upload_id": up.id, "file": up.file_name, "rows": len(df), "integration_id": i.id})); db.commit()
             m = i.mapping or {f: x["column"] for f, x in bizdata.suggest(i.kind, df, bizdata.fields_of(db, i.kind)).items() if x["level"] == "high"}
             v = bizdata.check(db, i.kind, df, m, i.dataset_id)
             real = [x for x in v["issues"] if x["code"] not in ("already_there",)]
@@ -120,14 +125,18 @@ def sync(db: Session, i: Integration, actor: str) -> IntegrationRun:
                 why = v["approvals"][0]["what"] if v["approvals"] else f"{len(real)} of {v['rows']} rows have problems. First: {real[0]['message']}"
                 r = IntegrationRun(integration_id=i.id, status="needs_review", detail=why, upload_id=up.id)
             else:
+                before_import()                       # the other system may have taken so long that nobody waits any more
                 o = bizdata.import_rows(db, up, i.kind, df, m, i.dataset_id, [], actor)
                 r = IntegrationRun(integration_id=i.id, status="imported", detail=f"{o['imported']:,} records added.", upload_id=up.id)
     except (ApiError, httpx.HTTPError, OSError) as x:
-        if up is not None and getattr(x, "code", "") == "personal_data":        # do not keep a file with names or bank details
-            Path(up.stored_path).unlink(missing_ok=True); up.status = "refused"
         db.rollback()
-        r = IntegrationRun(integration_id=i.id, status="failed", detail=x.message if isinstance(x, ApiError) else "The other system could not be reached.", upload_id=up.id if up is not None and up.id else None)
-    db.add(r); db.commit()
+        kept, personal = up is not None and up in db, getattr(x, "code", "") == "personal_data"        # a file that could not even be read has no record
+        if up is not None and (personal or not kept):                      # do not keep a file with names or bank details
+            Path(up.stored_path).unlink(missing_ok=True)
+        if kept and personal:
+            up.status = "refused"
+        r = IntegrationRun(integration_id=i.id, status="failed", detail=x.message if isinstance(x, ApiError) else "The other system could not be reached.", upload_id=up.id if kept else None)
+    db.add(r); db.add(AuditLog(action="integration_sync", actor=actor, detail={"id": i.id, "status": r.status, "upload_id": r.upload_id, "outcome": "failed" if r.status == "failed" else "success"})); db.commit()
     return r
 
 
@@ -145,8 +154,9 @@ def set_mail(db: Session, enabled: bool, to: list[str], actor: str) -> dict:
     if enabled and not (to and mail_settings(db)["ready"]):
         raise ApiError(422, "mail_not_ready", "Add a recipient, and set SMTP_HOST and SMTP_FROM on the server first.")
     row = db.get(Setting, "email") or Setting(key="email", value={})
+    old = {"enabled": False, "to": [], **row.value}
     row.value = {"enabled": enabled, "to": to}
-    db.add(row); db.add(AuditLog(action="email_settings", detail={"enabled": enabled, "recipients": len(to)}, actor=actor)); db.commit()
+    db.add(row); db.add(AuditLog(action="email_settings", detail={"enabled": enabled, "recipients": len(to), "before": old, "after": row.value}, actor=actor)); db.commit()
     return mail_settings(db)
 
 

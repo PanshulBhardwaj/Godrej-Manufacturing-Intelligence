@@ -93,6 +93,7 @@ def for_rankings(db: Session, f: an.Filters, delta: float, trials: int) -> dict:
 
 
 def for_selection(db: Session, req: dict, delta: float, trials: int) -> dict:
+    rc.not_past(db, req.get("start_date"), req.get("deadline"))
     r = rc.recommend(db, req, persist=False)
     if len(r["ranking"]) < 2:
         raise ApiError(422, "need_two_plants", "At least two feasible plants are needed to test the ranking. " + (r.get("message") or ""))

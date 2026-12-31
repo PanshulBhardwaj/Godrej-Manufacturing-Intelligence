@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import OptimizationResult, Plant
+from ..models import CustomerOrder, OptimizationResult, OrderAllocation, Plant
 from . import analytics as an
 from .solver import SOLVED
 from . import optimize as op
@@ -84,6 +85,18 @@ def outage_scenario(db: Session, req: dict, actor: str | None = None) -> dict:
         if s["completion"] and b["completion"] and s["completion"] > b["completion"]:
             mitig.append(f"Tell the customer to expect completion around {s['completion']} instead of {b['completion']}.")
 
+    # approved orders with work left at a stopped plant on or after the day it stops
+    A, stopped = OrderAllocation, {}
+    for o in outages:
+        for oid, units in db.execute(select(A.order_id, A.units).join(CustomerOrder, CustomerOrder.id == A.order_id).where(CustomerOrder.dataset_id == baseline["dataset"]["id"], CustomerOrder.status == "approved", A.plant_id == o["plant_id"], A.production_end >= o["start_date"], CustomerOrder.start_date <= o["end_date"])):
+            stopped[oid, o["plant_id"]] = float(units)
+    displaced = {"orders": len({k for k, _ in stopped}), "units": sum(stopped.values())}
+    if stopped:
+        n = displaced["orders"]
+        verdict += f" But {n} approved order{'s' if n > 1 else ''} with {displaced['units']:,.0f} units at {hit} {'are' if n > 1 else 'is'} also hit, and {'they are' if n > 1 else 'that is'} not planned again here."
+        mitig.append("Use What-If Simulation to plan the approved orders again and to see what that costs.")
+        tone = "warn" if tone == "good" else tone
+
     # criticality: the same outage window applied to each eligible plant on its own
     window = outages[0]
     crit = []
@@ -103,7 +116,7 @@ def outage_scenario(db: Session, req: dict, actor: str | None = None) -> dict:
            "outages": [{**o, "plant": names[o["plant_id"]], "start_date": str(o["start_date"]), "end_date": str(o["end_date"])} for o in outages],
            "baseline": {**b, "allocation": baseline.get("allocation", [])}, "scenario": {**s, "allocation": scen.get("allocation", []), "notes": scen.get("outage_notes", []),
                                                                                       "constraints": scen.get("constraints", [])},
-           "comparison": cmp, "shifts": shifts, "verdict": verdict, "tone": tone, "mitigations": mitig, "criticality": crit,
+           "displaced": displaced, "comparison": cmp, "shifts": shifts, "verdict": verdict, "tone": tone, "mitigations": mitig, "criticality": crit,
            "criticality_note": "Each plant is taken offline on its own for the same dates and output level as the scenario; most critical first.",
            "disclaimer": "Estimates from historical performance and the capacity proxy; an outage is modelled as lost working days, not as a detailed schedule.",
            "assumptions": op.config()["assumptions"] + ["An outage removes working days from the plant's capacity inside the planning window and delays completion by the lost days if it starts before the plant would finish."]}

@@ -203,9 +203,14 @@ def set_policy(db, new: dict, actor: str) -> dict:
     row = db.get(Setting, "governance") or Setting(key="governance", value={})
     row.value = p
     db.add(row)
-    db.add(AuditLog(action="question_rules_changed", detail={"changed": sorted(k for k in p if p[k] != old[k]), "enabled": p["enabled"]}, actor=actor))
+    db.add(AuditLog(action="question_rules_changed", detail={"changed": sorted(k for k in p if p[k] != old[k]), "enabled": p["enabled"], "before": _differs(old, p), "after": _differs(p, old)}, actor=actor))
     db.commit()
     return p
+
+
+def _differs(a: dict, b: dict) -> dict:
+    """What is in a and different in b. Only the roles that changed, not all five."""
+    return {k: {r: x for r, x in v.items() if x != b[k].get(r)} if k == "roles" else v for k, v in a.items() if v != b[k]}
 
 
 def _admins(db, but: int | None = None) -> int:
@@ -221,6 +226,10 @@ def user_view(u: AppUser) -> dict:
     return {"id": u.id, "name": u.name, "role": u.role, "datasets": getattr(u, "_datasets", None), "plant_ids": u.plant_ids or [], "active": u.active, "last_seen": u.last_seen.isoformat() if u.last_seen else None}
 
 
+def _rights(u: AppUser) -> dict:
+    return {"name": u.name, "role": u.role, "plant_ids": u.plant_ids or [], "active": u.active}
+
+
 def _check_user(db, role: str, plants: list[int]):
     from ..models import Plant
     pol = get_policy(db)
@@ -233,13 +242,14 @@ def _check_user(db, role: str, plants: list[int]):
 
 
 def add_user(db, name: str, role: str, plants: list[int], actor: str) -> tuple[AppUser, str]:
+    """The caller commits, also for change_user and set_datasets, so that one request is stored completely or not at all."""
     _check_user(db, role, plants)
     if db.scalar(select(AppUser).where(func.lower(AppUser.name) == name.strip().lower())):
         raise ApiError(409, "duplicate", "Someone with this name already exists.")
     key = "gmi_" + secrets.token_urlsafe(32)
     u = AppUser(name=name.strip(), role=role, plant_ids=sorted(set(plants)), key_hash=_hash(key), active=True)
     db.add(u); db.flush()
-    db.add(AuditLog(action="user_added", detail={"id": u.id, "role": role}, actor=actor)); db.commit()
+    db.add(AuditLog(action="user_added", detail={"id": u.id, "role": role, "after": _rights(u)}, actor=actor)); db.flush()
     return u, key
 
 
@@ -248,11 +258,12 @@ def change_user(db, u: AppUser, actor: str, role: str | None = None, plants: lis
     _check_user(db, r, p)
     if get_policy(db)["enabled"] and u.role == ADMIN and u.active and (r != ADMIN or not a) and not _admins(db, u.id):
         raise ApiError(409, "last_admin", "This is the only active Administrator. Add another one first, or turn access control off.")
+    old = _rights(u)
     u.role, u.active, u.plant_ids = r, a, sorted(set(p))
     key = None
     if new_key:
         key = "gmi_" + secrets.token_urlsafe(32); u.key_hash = _hash(key)
-    db.add(AuditLog(action="user_changed", detail={"id": u.id, "role": r, "active": a, "new_key": new_key}, actor=actor)); db.commit()
+    db.add(AuditLog(action="user_changed", detail={"id": u.id, "role": r, "active": a, "new_key": new_key, "before": old, "after": _rights(u)}, actor=actor)); db.flush()
     return key
 
 
@@ -304,7 +315,7 @@ def resolve(db, key: str | None, admin_token: str | None, session: str | None = 
     seen = u.last_seen.replace(tzinfo=timezone.utc) if u.last_seen and u.last_seen.tzinfo is None else u.last_seen
     if not seen or now - seen > timedelta(minutes=5):
         u.last_seen = now; db.commit()
-    return build(pol, u.role, f"user:{u.id}", u.name, u.plant_ids, datasets=user_datasets(db).get(str(u.id)))
+    return build(pol, u.role, f"user:{u.id}", u.name[:80], u.plant_ids, datasets=user_datasets(db).get(str(u.id)))
 
 
 # ---------------- passwords and sessions ----------------
@@ -346,6 +357,7 @@ def login(db, name: str, password: str) -> tuple[AppUser, str]:
     now = datetime.now(timezone.utc)
     if c and c.locked_until and _utc(c.locked_until) > now:
         password_ok(password, _DUMMY)
+        db.add(AuditLog(action="login_failed", detail={"name": u.name, "locked": True}, actor=None)); db.commit()
         raise ApiError(429, "locked", f"Too many wrong attempts. Try again in {LOCK_MINUTES} minutes.")
     good = password_ok(password, c.password_hash if c else _DUMMY)
     if not (u and c and u.active and good):
@@ -353,7 +365,7 @@ def login(db, name: str, password: str) -> tuple[AppUser, str]:
             c.failures = (c.failures or 0) + 1
             if c.failures >= TRIES:
                 c.locked_until, c.failures = now + timedelta(minutes=LOCK_MINUTES), 0
-        db.add(AuditLog(action="login_failed", detail={"name": name[:80]}, actor=None)); db.commit()
+        db.add(AuditLog(action="login_failed", detail={"name": u.name if u else None, "locked": bool(c and c.locked_until and _utc(c.locked_until) > now)}, actor=None)); db.commit()      # an unknown name may be a password in the wrong field
         raise no
     c.failures, c.locked_until = 0, None
     tok = secrets.token_urlsafe(32)
@@ -379,7 +391,8 @@ def _by_session(db, tok: str | None) -> AppUser | None:
 def logout(db, tok: str | None):
     s = db.scalar(select(AppSession).where(AppSession.token_hash == _hash(tok))) if tok else None
     if s:
-        db.delete(s); db.commit()
+        u = db.get(AppUser, s.user_id)
+        db.delete(s); db.add(AuditLog(action="logout", detail={"id": u.id}, actor=u.name)); db.commit()
 
 
 def user_datasets(db) -> dict:
@@ -393,12 +406,13 @@ def set_datasets(db, u: AppUser, ids: list[int] | None, actor: str):
         raise ApiError(422, "bad_datasets", "Choose at least one existing dataset, or allow all.")
     if ids is not None and u.role == ADMIN:
         raise ApiError(422, "bad_datasets", "An Administrator always sees every dataset.")
-    m = {k: v for k, v in user_datasets(db).items() if k != str(u.id)}
+    old = user_datasets(db)
+    m = {k: v for k, v in old.items() if k != str(u.id)}
     if ids is not None:
         m[str(u.id)] = sorted(set(ids))
     row = db.get(Setting, "user_datasets") or Setting(key="user_datasets", value={})
     row.value = m
-    db.add(row); db.add(AuditLog(action="user_changed", detail={"id": u.id, "datasets": ids}, actor=actor)); db.commit()
+    db.add(row); db.add(AuditLog(action="user_changed", detail={"id": u.id, "datasets": ids, "before": {"datasets": old.get(str(u.id))}, "after": {"datasets": m.get(str(u.id))}}, actor=actor)); db.flush()
 
 
 def first_admin(db):

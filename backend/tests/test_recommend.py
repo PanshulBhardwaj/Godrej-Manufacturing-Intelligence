@@ -1,9 +1,18 @@
 import io
+from datetime import datetime
 
 import pandas as pd
 import pytest
 
+from tests.small import freeze
+
 BASE = "Demo - Base scenario (Jan-Sep 2026)"
+
+
+@pytest.fixture(autouse=True)
+def september(monkeypatch):
+    """The orders in this file are for October 2026. The app refuses days that have passed, so the clock stands at 28 September."""
+    freeze(monkeypatch, datetime(2026, 9, 28, 9, 0))
 
 
 def prod_id(client, name):
@@ -82,7 +91,7 @@ def test_missing_cost_data_is_not_scored_as_zero(client):
     pv = client.post("/api/uploads", files={"file": ("p.csv", csv)}).json()
     mp = {f: s["column"] for f, s in pv["suggestions"].items()}
     ds = client.post(f"/api/uploads/{pv['upload_id']}/import", json={"mapping": mp, "dataset_name": "Rec sparse", "data_type": "actual"}).json()["dataset_id"]
-    r = client.post("/api/recommendations", json={"dataset_id": ds, "product_id": prod_id(client, "Cinthol Original"), "quantity": 1000, "start_date": "2026-04-01"}).json()
+    r = client.post("/api/recommendations", json={"dataset_id": ds, "product_id": prod_id(client, "Cinthol Original"), "quantity": 1000, "start_date": "2026-10-01"}).json()
     top = r["ranking"][0]
     assert top["est_unit_cost"] is None and top["est_total_cost"] is None
     assert {m["key"] for m in top["suitability"]["missing"]} >= {"cost"} and top["suitability"]["coverage"] < 1

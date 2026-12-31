@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from itertools import combinations
 
+import pandas as pd
 from sqlalchemy.orm import Session
 
 from . import analytics as an
@@ -87,12 +88,12 @@ def evaluate(options: list[dict], common: dict) -> dict:
     res = sorted((judge(o, c) for o in options), key=lambda r: -r["expected"])
     pick = None
     if c["budget"]:
-        best = (0.0, ())
+        best, need = (0.0, ()), lambda s: -sum(x["flows"][0] for x in s)          # all the cash of year 0: equipment and working capital
         for n in range(1, len(res) + 1):
             for s in combinations(res, n):
-                if sum(x["capex"] for x in s) <= c["budget"] and (e := sum(x["expected"] for x in s)) > best[0]:
+                if need(s) <= c["budget"] and (e := sum(x["expected"] for x in s)) > best[0]:
                     best = (e, s)
-        pick = {"names": [x["name"] for x in best[1]], "spent": sum(x["capex"] for x in best[1]), "expected": best[0], "left": c["budget"] - sum(x["capex"] for x in best[1])}
+        pick = {"names": [x["name"] for x in best[1]], "spent": need(best[1]), "expected": best[0], "left": c["budget"] - need(best[1])}
     top = res[0]
     hope = next((x for x in res if x["npv"] > 0), None)
     head = ("None of these is expected to create value once the low and high cases are weighed in." + (f" {hope['name']} would, but only if everything goes to plan." if hope else "")) if top["expected"] <= 0 else f"{top['name']} has the best expected value: {inr(top['expected'])} over {c['years']} years" + (f", and it still creates value in the low case." if top["low"] > 0 else f", but it loses {inr(-top['low'])} in the low case.")
@@ -106,11 +107,17 @@ def starting_points(db: Session, f: an.Filters) -> dict:
     """What the records do know, to start from: contribution per unit, capacity used and yearly cost at each plant."""
     t, ds, df, wide, notes = st._prepare(db, f)
     k = 365 / ((df.date.max() - df.date.min()).days + 1)
-    out = []
+    out, made = [], t.groupby("plant_id").made.sum()
+    t["line_max"] = t.max_made
+    t["max_made"] = [min(x, y + max(0.0, wide[p] - made[p])) if p in wide and pd.notna(x) else x for x, y, p in zip(t.max_made, t.made, t.plant_id)]          # a product can grow only into what the whole plant has left
     for pid, g in t.groupby("plant_id"):
+        most = float(g.line_max.sum()) if g.line_max.notna().all() else None
+        if most is not None and pid in wide:
+            most = min(most, max(wide[pid], float(g.made.sum())))
+        good = float(g.good.sum() / g.made.sum())
         per = float(((g.price - g.good_cost - g.fr) * g.good).sum() / g.good.sum()) if g.price.notna().all() else None
-        cap = float((g.max_made * (1 - g.rej.astype(float).fillna(0))).sum()) * k if g.max_made.notna().all() else None
-        out.append({"plant_id": int(pid), "plant": g.plant.iloc[0], "per_unit": per, "units": float(g.good.sum()) * k, "capacity": cap, "used": float(g.made.sum() / g.max_made.sum()) if g.max_made.notna().all() else None, "labour_year": float((g.labour * g.made).sum()) * k if g.labour.notna().all() else None,
+        cap = most * good * k if most is not None else None          # good units, at today's mix
+        out.append({"plant_id": int(pid), "plant": g.plant.iloc[0], "per_unit": per, "units": float(g.good.sum()) * k, "capacity": cap, "used": float(g.made.sum()) / most if most else None, "labour_year": float((g.labour * g.made).sum()) * k if g.labour.notna().all() else None,
                     "energy_year": float((g.energy * g.made).sum()) * k if g.energy.notna().all() else None, "unit_cost": float(g.cost.sum() / g.good.sum())})
     prods = [{"product_id": int(p), "product": g["product"].iloc[0], "units": float(g.good.sum()) * k, "making": float((g.good_cost * g.good).sum() / g.good.sum()), "freight": float((g.fr * g.good).sum() / g.good.sum()), "price": float(g.price.iloc[0]) if g.price.notna().all() else None, "used": float(g.made.sum() / g.max_made.sum()) if g.max_made.notna().all() else None} for p, g in t.groupby("product_id")]
     for p in prods:

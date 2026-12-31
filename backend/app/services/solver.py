@@ -27,6 +27,7 @@ def outcome(s) -> bool | None:
     """Solve. True = proven best, False = a plan, not proven best, None = proven impossible. Anything else raises NoAnswer."""
     exact = pywraplp.MPSolverParameters()
     exact.SetDoubleParam(exact.RELATIVE_MIP_GAP, 1e-9)        # the library stops 0.01% short of the best plan by default and still calls it optimal
+    exact.SetDoubleParam(exact.PRIMAL_TOLERANCE, 1e-9)    # the usual 1e-7 is relative: from millions of units on it is whole units over a plant's capacity
     st = s.Solve(exact)
     if st == S.OPTIMAL:
         return True

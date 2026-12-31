@@ -86,14 +86,14 @@ def _rate_text(dom: str, share, other) -> str | None:
     return f"{pc(share, n)} {w}" + (f", against {pc(other, n)} at the other plants on the same products" if other is not None else "") + "."
 
 
-def of_plant(dom: str, p: pd.DataFrame, e: pd.DataFrame, plant_id: int, T: dict) -> list[dict]:
-    """Findings about one subject at one plant."""
-    x, y = p[p.plant_id == plant_id], e[e.plant_id == plant_id]
+def of_plant(dom: str, x: pd.DataFrame, e: pd.DataFrame, plant_id: int, T: dict, mix: pd.DataFrame) -> list[dict]:
+    """Findings about one subject at one plant. `x`: its production records; `mix`: the sums of all plants per product."""
+    y = e[e.plant_id == plant_id]
     if x.empty and y.empty:
         return []
     name = (x if len(x) else y).plant.iloc[0]
     ex, u, out = rc.explained(x, y, dom, False), UNIT[dom], []
-    other = rc.same_products(p, dom, plant_id)
+    other = rc.same_products(mix, plant_id)
     ratio = ex["share"] / other if ex["share"] and other else None
     base = _rate_text(dom, ex["share"], other)
     q = lambda **k: {"kind": dom, "plant_ids": [plant_id], "only": "problem", **k}
@@ -143,8 +143,7 @@ def of_plant(dom: str, p: pd.DataFrame, e: pd.DataFrame, plant_id: int, T: dict)
                                 query=q(machine_id=int(mid), reason_id=int(g.reason_id.iloc[0])), amount=amt, share=amt / float(y.amount.sum()), ratio=best / T["repeat"], severe=_severe(g), text=[f"{len(g)} times, {amt:,.0f} hours, up to {best} times within {T['repeat_days']} days.", *([f"Part named most often: {part.iloc[0]} ({int((g.failure == part.iloc[0]).sum())} of {len(g)} records)."] if len(part) else [])], calc=[f"most stops with this reason inside any {T['repeat_days']} days: {best}"], baseline=f"A finding starts at {T['repeat']} times.", limits=["A repeated failure shows that the repair did not last. It does not show whether part, repair or use is at fault."], next_=NEXT[dom]["failure"], measure=M(what="machine", machine_id=int(mid), machine=g.machine.iloc[0])))
     # 4. products that do worse here than the same product elsewhere
     a, b = rc.AGG[dom]
-    z = p[p[a].notna() & p[b].notna() & p.product_id.notna()]
-    me, rest = (v.groupby("product_id")[[a, b]].sum() for v in (z[z.plant_id == plant_id], z[z.plant_id != plant_id]))
+    me, rest = (v.groupby("product_id")[[a, b]].sum() for v in (mix[mix.plant_id == plant_id], mix[mix.plant_id != plant_id]))
     worst = []
     for pid in me.index:
         n, m = float(me[b][pid]), float(rest[b][pid]) if pid in rest.index else 0
@@ -155,9 +154,9 @@ def of_plant(dom: str, p: pd.DataFrame, e: pd.DataFrame, plant_id: int, T: dict)
                 worst.append(((r1 - r2) * n, pid, r1, r2, n))
     if worst:
         over, pid, r1, r2, n = max(worst)
-        pn, d2 = z["product"][z.product_id == pid].iloc[0], 2 if dom == "quality" else 1
+        pn, d2 = mix["product"][mix.product_id == pid].iloc[0], 2 if dom == "quality" else 1
         head = {"downtime": f"Machines at {name} stop more while making {pn} than at other plants", "delivery": f"{pn} is late more often at {name} than at other plants", "quality": f"{pn} is rejected more often at {name} than at other plants"}[dom]
-        out.append(_finding(f"{dom}:product:{plant_id}:{int(pid)}", dom, "product", head, "confirmed", "Counted from production records of the same product. So the product itself is not the reason. What is different at this plant is not recorded here.", plant=name, plant_id=plant_id, subject={"product_id": int(pid), "product": pn}, dates=whole, n=int((z.plant_id.eq(plant_id) & z.product_id.eq(pid)).sum()), query=q(product_id=int(pid)), amount=float(over), share=float(over / ex["total"]) if ex["total"] else None, ratio=float(r1 / r2),
+        out.append(_finding(f"{dom}:product:{plant_id}:{int(pid)}", dom, "product", head, "confirmed", "Counted from production records of the same product. So the product itself is not the reason. What is different at this plant is not recorded here.", plant=name, plant_id=plant_id, subject={"product_id": int(pid), "product": pn}, dates=whole, n=int(mix.rows[(mix.plant_id == plant_id) & (mix.product_id == pid)].iloc[0]), query=q(product_id=int(pid)), amount=float(over), share=float(over / ex["total"]) if ex["total"] else None, ratio=float(r1 / r2),
                             text=[f"{pc(r1, d2)} here, {pc(r2, d2)} elsewhere. That is {u(over)} more than the other plants would have had.", *([f"The same is true for {len(worst) - 1} more {'product' if len(worst) == 2 else 'products'} here, so look at the plant before the product."] if len(worst) > 1 else [])], calc=[f"({pc(r1, d2)} − {pc(r2, d2)}) × {n0(n)} = {n0(over)}"], baseline=f"The same product at the other plants: {pc(r2, d2)}.", next_="Compare how the two plants make this product: machine, settings, material and shift.", measure=M(what="product", product_id=int(pid), product=pn)))
     if dom == "quality" and len(k) >= T["min_records"]:
         out += _defects(name, plant_id, y, bad, T, q, M)
@@ -234,15 +233,27 @@ def _link(key, title, a, b, status, headline, why, n=0, facts=(), limits=(), fin
 
 def _weekly(p: pd.DataFrame) -> pd.DataFrame:
     """Every plant and week, each compared with the plant's own average, so differences between plants do not look like a link."""
-    w = p.assign(w=p.date.dt.to_period("W").astype(str))
-    r = []
-    for (pl, k), g in w.groupby(["plant_id", "w"]):
-        if g.date.nunique() >= 4:
-            cap = g[g.capacity_available.notna()]
-            s = float(g.scheduled_hours.sum())
-            m = float(g.maintenance_downtime_hours.sum()) if g.maintenance_downtime_hours.notna().any() else np.nan
-            r.append({"plant_id": pl, "w": k, **{d: rc.rate(g, d)[2] for d in rc.DOMAINS}, "use": float(cap.produced_qty.sum() / cap.capacity_available.sum()) if len(cap) and cap.capacity_available.sum() else np.nan, "maint": m / s if s else np.nan, "stops": (float(g.downtime_hours.sum()) - m) / s if s else np.nan})
-    t = pd.DataFrame(r)
+    if p.empty:
+        return pd.DataFrame()
+    day, week = np.unique(p.date.to_numpy(), return_inverse=True)
+    weeks, week_of = np.unique(pd.DatetimeIndex(day).to_period("W").astype(str).to_numpy(dtype=str), return_inverse=True)
+    pl, at = np.unique(p.plant_id.to_numpy(), return_inverse=True)
+    k, n = at * len(weeks) + week_of[week], len(pl) * len(weeks)
+    days = np.bincount(np.unique(k * len(day) + week) // len(day), minlength=n)
+    v = {c: p[c].to_numpy(dtype=float) for c in ("scheduled_hours", "maintenance_downtime_hours", "produced_qty", "capacity_available", *{x for d in rc.DOMAINS for x in rc.AGG[d]})}
+    ok = {c: ~np.isnan(x) for c, x in v.items()}
+    add = lambda c, m: np.bincount(k[m & ok[c]], weights=v[c][m & ok[c]], minlength=n)
+    share = lambda a, b, good: np.divide(a, b, out=np.full(n, np.nan), where=good)
+    t = pd.DataFrame({"plant_id": np.repeat(pl, len(weeks)), "w": np.tile(weeks, len(pl))})
+    for d in rc.DOMAINS:
+        a, b = rc.AGG[d]
+        both = ok[a] & ok[b]; of = add(b, both)
+        t[d] = share(add(a, both), of, of > 0)
+    cap, hours = add("capacity_available", ok["capacity_available"]), add("scheduled_hours", ok["scheduled_hours"])
+    t["use"] = share(add("produced_qty", ok["capacity_available"]), cap, cap != 0)
+    t["maint"] = share(add("maintenance_downtime_hours", ok["maintenance_downtime_hours"]), hours, (hours != 0) & (np.bincount(k[ok["maintenance_downtime_hours"]], minlength=n) > 0))
+    t["stops"] = share(add("downtime_hours", ok["downtime_hours"]), hours, hours != 0) - t.maint
+    t = t[days >= 4].reset_index(drop=True)
     if len(t):
         c = [x for x in t.columns if x not in ("plant_id", "w")]
         t[c] = t[c].astype(float); t[c] = t[c] - t.groupby("plant_id")[c].transform("mean")
@@ -442,7 +453,8 @@ def analyse(db: Session, f: rc.F, rules: dict | None = None, cross: bool = True,
     wide = replace(f, plant_ids=(), machine_id=None, line=None, department=None, reason_id=None, missing=False, severity=None)
     p, ds, es = loaded if loaded and wide == f else (*rc.production(db, wide), {d: rc.load(db, d, wide) for d in rc.DOMAINS if f.may(d)})      # records the caller has read already are not read twice
     ids = [i for i in sorted({int(i) for i in p.plant_id.dropna().unique()} | {int(i) for e in es.values() for i in e.plant_id.unique()}) if not f.plant_ids or i in f.plant_ids]
-    items = [x for d, e in es.items() for i in ids for x in of_plant(d, p, e, i, T)]
+    own, mixes = dict(list(p.groupby("plant_id"))), {d: rc.mix(p, d) for d in es}
+    items = [x for d, e in es.items() for i in ids for x in of_plant(d, own.get(i, p.iloc[0:0]), e, i, T, mixes[d])]
     con: list[dict] = []
     if cross:
         con, more = links(db, f, p, es, T)

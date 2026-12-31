@@ -6,10 +6,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, object_session
 
-from ..models import Decision, DecisionOutcome, Dataset
+from ..models import SavingCheck, CustomerOrder, Decision, DecisionOutcome, Dataset
 from . import analytics as an
 from . import bizcal, savings
 from . import scoring as sc
@@ -44,8 +44,24 @@ def life(d: Decision) -> str:
     return LIFE[d.status]
 
 
+def _booked(d: Decision) -> bool:
+    """Does the order behind this decision still hold capacity, or is it finished?"""
+    o = object_session(d).get(CustomerOrder, d.order_id) if d.category == "order_allocation" and d.order_id and object_session(d) else None
+    return o is not None and o.status in ("approved", "completed")
+
+
 def moves(d: Decision) -> list[str]:
-    return sorted(m for m in MOVES[d.status] if not (m in ("closed", "superseded") and d.category == "order_allocation"))
+    held = _booked(d)
+    return sorted(m for m in MOVES[d.status] if not (m in ("closed", "superseded") and d.category == "order_allocation") and not (m == "cancelled" and held))
+
+
+def stop_with_order(db: Session, order_id: int, actor: str, reason: str | None) -> None:
+    """The order was cancelled, so nothing was saved by it. The caller commits."""
+    for d in db.scalars(select(Decision).where(Decision.order_id == order_id, Decision.category == "order_allocation", Decision.status.in_(("approved", "in_progress", "completed")))):
+        if db.get(SavingCheck, d.id):
+            raise ApiError(409, "saving_verified", "Finance has verified what this order saved, so the work was done. Mark the order as finished.")
+        d.status = "cancelled"
+        d.history = [*(d.history or []), {"at": datetime.now(timezone.utc).isoformat(timespec="minutes"), "status": "cancelled", "by": actor, "reason": reason or "The order was cancelled."}]
 
 
 def source(d: Decision) -> str:
@@ -62,6 +78,8 @@ def view(d: Decision, o: DecisionOutcome | None = None) -> dict:
 
 
 def move(db: Session, d: Decision, status: str, actor: str, reason: str | None, owner=None, due_date=None, actual_saving=None) -> dict:
+    if status == "cancelled" and d.status in ("approved", "in_progress") and _booked(d):
+        raise ApiError(409, "order_still_booked", "This order is approved or finished. Cancel an approved order under Orders; this decision then stops with it. For a finished one, enter what was saved.")
     if status not in moves(d):
         raise ApiError(409, "bad_transition", f"A decision that is {d.status.replace('_', ' ')} cannot become {status.replace('_', ' ')}.")
     if status in ("rejected", "deferred", "cancelled", "needs_analysis", "closed", "superseded") and not (reason or "").strip():
@@ -86,17 +104,25 @@ def move(db: Session, d: Decision, status: str, actor: str, reason: str | None, 
     return view(d, db.get(DecisionOutcome, d.id))
 
 
-def overview(db: Session, hide: tuple = ()) -> dict:
-    outs = {o.decision_id: o for o in db.scalars(select(DecisionOutcome))}
-    ds = [view(d, outs.get(d.id)) for d in db.scalars(select(Decision).where(Decision.category.not_in(hide) if hide else Decision.id > 0).order_by(Decision.id.desc()).limit(500))]
-    done = [d for d in ds if d["status"] == "completed"]
-    cmp = [d for d in done if d["expected_saving"] is not None]
-    live = [d for d in ds if d["status"] in ("approved", "in_progress") and d["saving"]["per_year"] is not None]
-    return {"items": ds, "stats": {"awaiting": sum(d["status"] in ("proposed", "deferred", "needs_analysis") for d in ds), "expected_open": sum(d["saving"]["per_year"] for d in live),
-            "realised": sum(d["actual_saving"] for d in done) if done else None, "completed": len(done), "implementing": sum(d["status"] == "in_progress" for d in ds), "overdue": sum(d["overdue"] for d in ds), "co2_realised_kg": sum(v) if (v := [d["outcome"]["actual_co2_kg"] for d in done if d["outcome"]["actual_co2_kg"] is not None]) else None,
+def overview(db: Session, hide: tuple = (), dataset_id: int | None = None) -> dict:
+    """Every decision. With a dataset, the amounts of money are those of that dataset, so that demo and real savings are never added."""
+    D, seen = Decision, [Decision.category.not_in(hide)] if hide else []          # there can be one decision for every order: the totals need a few columns of all of them, the list shows the newest 500
+    rows = list(db.scalars(select(D).where(*seen).order_by(D.id.desc()).limit(500)))
+    held = list(db.scalars(select(CustomerOrder).where(CustomerOrder.id.in_({d.order_id for d in rows} - {None}))))      # noqa: F841 - read once here, so that _booked() does not ask for each row
+    outs = {o.decision_id: o for o in db.scalars(select(DecisionOutcome).where(DecisionOutcome.decision_id.in_([d.id for d in rows])))}
+    mine, run = [*seen, *([or_(D.dataset_id == dataset_id, D.dataset_id.is_(None))] if dataset_id is not None else [])], D.status.in_(("approved", "in_progress"))
+    n, ver = dict(db.execute(select(D.status, func.count()).where(*seen).group_by(D.status)).all()), savings.checks(db)
+    num = lambda v: None if v is None else float(v)
+    done = [{"expected_saving": num(d.expected_saving), "actual_saving": savings.realised(d, ver), "co2": d.actual_co2_kg} for d in db.execute(
+        select(D.id, D.expected_saving, D.actual_saving, DecisionOutcome.actual_co2_kg).outerjoin(DecisionOutcome, DecisionOutcome.decision_id == D.id).where(*mine, D.status == "completed").order_by(D.id.desc()))]
+    cmp = [d for d in done if (d["expected_saving"] or 0) > 0]            # where nothing was expected, nothing can be reached
+    live = db.execute(select(D.id, D.title, D.category, D.dataset_id, D.expected_saving, D.evidence).where(*mine, run, D.category.not_in(savings.ONCE)).order_by(D.id.desc())).all()      # what is saved once has no amount a year
+    return {"items": [view(d, outs.get(d.id)) for d in rows], "stats": {"awaiting": sum(n.get(x, 0) for x in savings.WAITING), "expected_open": savings.together(live) or 0,
+            "realised": sum(d["actual_saving"] for d in done) if done else None, "completed": len(done), "implementing": n.get("in_progress", 0),
+            "overdue": db.scalar(select(func.count()).select_from(D).where(*seen, run, D.due_date < bizcal.today())), "co2_realised_kg": sum(v) if (v := [d["co2"] for d in done if d["co2"] is not None]) else None,
             "expected_of_completed": sum(d["expected_saving"] for d in cmp) if cmp else None,
             "success_rate": sum(d["actual_saving"] >= 0.8 * d["expected_saving"] for d in cmp) / len(cmp) if cmp else None},
-            "note": "Success = the actual saving reached at least 80% of what was expected."}
+            "note": "Success = the actual saving reached at least 80% of what was expected. The figure of finance is used once it exists."}
 
 
 # ---------------- what really happened ----------------
@@ -129,19 +155,20 @@ def record(db: Session, d: Decision, actor: str, *, started_on=None, expected_co
 MIN_AFTER = 28
 
 
-def evaluate(db: Session, d: Decision, start: date) -> dict:
-    """Compare the records after the change with those before it. The same product at other plants shows what would have happened anyway."""
+def evaluate(db: Session, d: Decision, start: date, df: pd.DataFrame | None = None) -> dict:
+    """Compare the records after the change with those before it. The same product at other plants shows what would have happened anyway.
+    df: the records of the dataset, if the caller has them."""
     if d.category == "corrective_action":
         from . import investigate
         return investigate.for_decision(db, d)
     ds = db.get(Dataset, d.dataset_id) if d.dataset_id else None
     if not ds:
         return {"state": "not_measurable", "text": "The dataset behind this decision no longer exists."}
-    df, _ = an.load_frame(db, an.Filters(dataset_id=ds.id))
+    df = an.load_frame(db, an.Filters(dataset_id=ds.id))[0] if df is None else df
     last = df.date.max().date() if len(df) else None
     days = (last - start).days + 1 if last else 0
     if days < MIN_AFTER:
-        return {"state": "too_early", "text": f"Needs {MIN_AFTER} days of records after the start on {an_day(start)}. " + (f"The records end on {an_day(last)}." if days <= 0 else f"There are {days}.")}
+        return {"state": "too_early", "text": f"Needs {MIN_AFTER} days of records after the start on {an_day(start)}. " + ("There are no records." if not last else f"The records end on {an_day(last)}." if days <= 0 else f"There are {days}.")}
     a, b = df[(df.date >= pd.Timestamp(start - timedelta(days=91))) & (df.date < pd.Timestamp(start))], df[df.date >= pd.Timestamp(start)]
     if a.date.nunique() < 20:
         return {"state": "not_measurable", "text": "There are too few records before the start to compare with."}

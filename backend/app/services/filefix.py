@@ -189,11 +189,11 @@ def _wide(df: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------- reading ----------------
 def _book(path: Path, engine: str) -> dict[str, list[list]]:
-    xl = pd.ExcelFile(path, engine=engine)
     out = {}
-    for s in xl.sheet_names:
-        g = xl.parse(s, header=None, dtype=object)
-        out[s] = [[None if _b(v) else v for v in r] for r in g.to_numpy(dtype=object).tolist()]
+    with pd.ExcelFile(path, engine=engine) as xl:                 # an open file cannot be deleted on Windows
+        for s in xl.sheet_names:
+            g = xl.parse(s, header=None, dtype=object)
+            out[s] = [[None if _b(v) else v for v in r] for r in g.to_numpy(dtype=object).tolist()]
     return out
 
 

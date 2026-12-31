@@ -27,6 +27,9 @@ def _product(p: Product):
             "min_acceptance_pct": p.min_acceptance_pct, "is_demo": p.is_demo}
 
 
+Status = Literal["Operational", "Maintenance", "Shut down", "Planned", "Draft", "Inactive", "Archived"]
+
+
 class PlantIn(BaseModel):
     code: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1, max_length=160)
@@ -35,7 +38,7 @@ class PlantIn(BaseModel):
     region: str | None = None
     capabilities: list[str] = []
     registered_capacity_units_per_day: int | None = Field(None, ge=0)
-    status: str = "Operational"
+    status: Status = "Operational"
     notes: str | None = None
 
 
@@ -46,7 +49,7 @@ class PlantPatch(BaseModel):
     region: str | None = None
     capabilities: list[str] | None = None
     registered_capacity_units_per_day: int | None = Field(None, ge=0)
-    status: str | None = None
+    status: Status | None = None
     notes: str | None = None
 
 
@@ -86,6 +89,14 @@ def _audit(db, action, detail, actor):
     db.add(AuditLog(action=action, detail=detail, actor=actor))
 
 
+def _set(row, new: dict) -> dict:
+    """Changes the record. Returns the old and the new values for the history."""
+    old = {k: getattr(row, k) for k in new}
+    for k, v in new.items():
+        setattr(row, k, v)
+    return {"before": old, "after": new}
+
+
 @router.get("/plants")
 def plants(request: Request, db: Session = Depends(get_db)):
     mine = current(request).plants
@@ -97,7 +108,7 @@ def create_plant(b: PlantIn, db: Session = Depends(get_db), actor: str = AdminDe
     if db.scalar(select(Plant).where((Plant.code == b.code) | (Plant.name == b.name))):
         raise ApiError(409, "duplicate_plant", "A plant with this code or name already exists.")
     p = Plant(**b.model_dump(), is_demo=False)
-    db.add(p); _audit(db, "plant_create", {"code": b.code}, actor); db.commit()
+    db.add(p); db.flush(); _audit(db, "plant_create", {"id": p.id, "code": b.code, "after": b.model_dump()}, actor); db.commit()
     return _plant(p)
 
 
@@ -106,9 +117,13 @@ def patch_plant(pid: int, b: PlantPatch, db: Session = Depends(get_db), actor: s
     p = db.get(Plant, pid)
     if not p:
         raise ApiError(404, "plant_not_found", "Plant not found.")
-    for k, v in b.model_dump(exclude_unset=True).items():
-        setattr(p, k, v)
-    _audit(db, "plant_update", {"id": pid, **b.model_dump(exclude_unset=True)}, actor); db.commit()
+    if any(k in b.model_fields_set and not getattr(b, k) for k in ("name", "status")):
+        raise ApiError(422, "required", "A plant needs a name and a status.")
+    if p.status in ("Draft", "Planned") and b.status not in (None, "Draft", "Planned"):
+        from .enterprise import need_ready
+        need_ready(db, p)
+    new = b.model_dump(exclude_unset=True)
+    _audit(db, "plant_update", {"id": pid, **new, **_set(p, new)}, actor); db.commit()
     if {"status", "registered_capacity_units_per_day"} & set(b.model_fields_set):
         automation.changed(db, "capacity", actor)
     return _plant(p)
@@ -123,7 +138,7 @@ def categories(db: Session = Depends(get_db)):
 def create_category(name: str, db: Session = Depends(get_db), actor: str = AdminDep):
     if db.scalar(select(ProductCategory).where(ProductCategory.name == name)):
         raise ApiError(409, "duplicate_category", "Category already exists.")
-    c = ProductCategory(name=name); db.add(c); db.commit()
+    c = ProductCategory(name=name); db.add(c); db.flush(); _audit(db, "category_create", {"id": c.id, "after": {"name": name}}, actor); db.commit()
     return {"id": c.id, "name": c.name}
 
 
@@ -137,7 +152,7 @@ def create_product(b: ProductIn, db: Session = Depends(get_db), actor: str = Adm
     if db.scalar(select(Product).where((Product.code == b.code) | (Product.name == b.name))):
         raise ApiError(409, "duplicate_product", "A product with this code or name already exists.")
     p = Product(**b.model_dump(), is_demo=False)
-    db.add(p); _audit(db, "product_create", {"code": b.code}, actor); db.commit()
+    db.add(p); db.flush(); _audit(db, "product_create", {"id": p.id, "code": b.code, "after": b.model_dump()}, actor); db.commit()
     return _product(p)
 
 
@@ -146,9 +161,7 @@ def patch_product(pid: int, b: ProductPatch, db: Session = Depends(get_db), acto
     p = db.get(Product, pid)
     if not p:
         raise ApiError(404, "product_not_found", "Product not found.")
-    for k, v in b.model_dump(exclude_unset=True).items():
-        setattr(p, k, v)
-    _audit(db, "product_update", {"id": pid}, actor); db.commit()
+    _audit(db, "product_update", {"id": pid, **_set(p, b.model_dump(exclude_unset=True))}, actor); db.commit()
     return _product(p)
 
 
@@ -166,7 +179,7 @@ def create_compat(b: CompatIn, db: Session = Depends(get_db), actor: str = Admin
         raise ApiError(404, "not_found", "Plant or product does not exist.")
     if db.scalar(select(PlantProduct).where(PlantProduct.plant_id == b.plant_id, PlantProduct.product_id == b.product_id)):
         raise ApiError(409, "duplicate_compat", "This plant-product pair already exists; edit it instead.")
-    c = PlantProduct(**b.model_dump()); db.add(c); _audit(db, "compat_create", b.model_dump(), actor); db.commit()
+    c = PlantProduct(**b.model_dump()); db.add(c); db.flush(); _audit(db, "compat_create", {"id": c.id, **b.model_dump(), "after": b.model_dump()}, actor); db.commit()
     return {"id": c.id}
 
 
@@ -175,9 +188,8 @@ def patch_compat(cid: int, b: CompatPatch, db: Session = Depends(get_db), actor:
     c = db.get(PlantProduct, cid)
     if not c:
         raise ApiError(404, "not_found", "Compatibility record not found.")
-    for k, v in b.model_dump(exclude_unset=True).items():
-        setattr(c, k, v)
-    _audit(db, "compat_update", {"id": cid, **b.model_dump(exclude_unset=True)}, actor); db.commit()
+    new = b.model_dump(exclude_unset=True)
+    _audit(db, "compat_update", {"id": cid, "plant_id": c.plant_id, "product_id": c.product_id, **new, **_set(c, new)}, actor); db.commit()
     automation.changed(db, "capacity", actor)
     return {"id": c.id, "is_compatible": c.is_compatible, "approval_status": c.approval_status,
             "daily_capacity_units": c.daily_capacity_units}

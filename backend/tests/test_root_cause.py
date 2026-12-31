@@ -351,15 +351,15 @@ def test_money_by_hand_and_nothing_counted_twice(client, small):
     with SessionLocal() as db:
         price = float(db.get(ProductEconomics, prod(A)).net_selling_price)
     m = see(client, "/api/root-cause", small, plant_ids=g)["money"]; l = {x["key"]: x for x in m["lines"]}
-    # 40 h × 10,000 units ÷ 160 running hours × (price − 5) ; rejects 500 × 5, of the 100 with a split 50 scrapped and 40 reworked
-    assert l["downtime"]["low"] == 0 and l["downtime"]["high"] == pytest.approx(40 * 62.5 * (price - 5)) and price > 5 and l["rejects"]["high"] == pytest.approx(500 * 5) and l["rejects"]["low"] == pytest.approx(500 * 5 * .5)
+    # 40 h × 10,000 units ÷ 160 running hours × (95% of the price − 5), because 500 of the 10,000 units made were rejected ; rejects 500 × 5, of the 100 with a split 50 scrapped and 40 reworked
+    assert l["downtime"]["low"] == 0 and l["downtime"]["high"] == pytest.approx(40 * 62.5 * (price * .95 - 5)) and price > 5 and l["rejects"]["high"] == pytest.approx(500 * 5) and l["rejects"]["low"] == pytest.approx(500 * 5 * .5)
     assert l["late"]["high"] is None and l["late"]["missing"] and m["high"] == pytest.approx(l["downtime"]["high"] + l["rejects"]["high"]) and not m["complete"] and m["recorded_total"] is None
     put = lambda **b: client.put("/api/root-cause/assumptions", json=b)
     assert put(key="late_order_cost", value=500, basis="").status_code == 422 and put(key="lost_share", value=140, basis="Finance").status_code == 422
     for k, v in (("late_order_cost", 500), ("rework_cost_unit", 2), ("lost_share", 50)):
         assert put(key=k, value=v, basis="Finance, test figure", plant_id=g).status_code == 200
     m = see(client, "/api/root-cause", small, plant_ids=g)["money"]; l = {x["key"]: x for x in m["lines"]}
-    assert l["late"]["low"] == l["late"]["high"] == 15000 and l["downtime"]["low"] == l["downtime"]["high"] == pytest.approx(40 * 62.5 * (price - 5) / 2) and l["rejects"]["low"] == pytest.approx(500 * (.5 * 5 + .4 * 2)) and "Finance, test figure" in str(l["late"]["assumptions"])
+    assert l["late"]["low"] == l["late"]["high"] == 15000 and l["downtime"]["low"] == l["downtime"]["high"] == pytest.approx(40 * 62.5 * (price * .95 - 5) / 2) and l["rejects"]["low"] == pytest.approx(500 * (.5 * 5 + .4 * 2)) and "Finance, test figure" in str(l["late"]["assumptions"])
     put(key="late_order_cost", value=600, basis="Finance, corrected", plant_id=g); a = client.get("/api/root-cause/assumptions").json()
     assert next(x for x in a["current"] if x["key"] == "late_order_cost")["value"] == 600 and len([x for x in a["history"] if x["key"] == "late_order_cost"]) == 2
     with SessionLocal() as db:

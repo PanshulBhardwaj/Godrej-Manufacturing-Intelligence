@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Plant, ProductEconomics, ProductionRecord, Setting, WorkforceRecord
 from . import analytics as an
+from . import frames
 from .allocation import inr
 from .analytics import ApiError
 
@@ -55,7 +56,7 @@ def set_setup(db: Session, new: dict) -> dict:
     s["in_cost"] = [str(d).strip()[:80] for d in s["in_cost"] if str(d).strip()][:30]
     row = db.get(Setting, "manpower") or Setting(key="manpower", value={})
     row.value = s
-    db.add(row); db.commit()
+    db.add(row); db.flush()
     return s
 
 
@@ -105,13 +106,8 @@ def load(db: Session, ds_id: int, *, scope=None, plants=None, states=None, depar
 
 def production(db: Session, ds_id: int, scope=None) -> pd.DataFrame:
     """Output, running hours, cost and contribution per plant and month, from the production records."""
-    R = ProductionRecord
-    q = select(R.date, R.plant_id, R.product_id, R.produced_qty, R.rejected_qty, R.scheduled_hours, R.downtime_hours, R.total_cost, R.labor_cost).where(R.dataset_id == ds_id)
-    if scope is not None:
-        q = q.where(R.plant_id.in_(scope))
-    p = pd.DataFrame(db.execute(q).all(), columns=["date", "plant_id", "pid", "made", "rej", "sched", "down", "cost", "labour"])
-    for c in ("made", "rej", "sched", "down", "cost", "labour"):
-        p[c] = pd.to_numeric(p[c], errors="coerce").astype(float)
+    p = frames.records(db, ds_id, an.Filters(ds_id, scope=None if scope is None else tuple(scope)))
+    p = p[["date", "plant_id", "product_id", "produced_qty", "rejected_qty", "scheduled_hours", "downtime_hours", "total_cost", "labor_cost"]].set_axis(["date", "plant_id", "pid", "made", "rej", "sched", "down", "cost", "labour"], axis=1)
     price = {e.product_id: float(e.net_selling_price) for e in db.scalars(select(ProductEconomics)) if e.net_selling_price is not None}
     p["m"] = pd.to_datetime(p.date).dt.to_period("M")
     p["run"] = p.sched - p.down.fillna(0)
@@ -360,13 +356,11 @@ def anomalies(db: Session, ds_id: int, sensitivity: float = 3.0, g: pd.DataFrame
         if gone and len(have) >= 0.6 * len(allm):
             for m in gone:
                 rec("missing", m, f"No entry for {who} in {nice(m)}", f"Other months have one; the usual amount is {inr(x.total.median())}. The total for that month is probably too low.", float(x.total.median()))
-        v = x.total.to_numpy(float)
+        v, ms, each = x.total.to_numpy(float), list(x.m), x[parts].to_numpy(float)
         for i in range(1, len(x)):
-            r, q = x.iloc[i], x.iloc[i - 1]
-            same = [c for c in parts if pd.notna(r[c]) and pd.notna(q[c]) and r[c] == q[c] and r[c] != 0]
-            diff = [c for c in parts if (pd.notna(r[c]) or pd.notna(q[c])) and not (pd.notna(r[c]) and pd.notna(q[c]) and r[c] == q[c])]
-            if same and not diff and r.m == q.m + 1 and r.total % 1000 != 0:
-                rec("repeat", r.m, f"{who}: {nice(r.m)} repeats {nice(q.m)} exactly", f"Every amount is identical ({inr(r.total)}). The month may have been copied.", float(r.total))
+            r, q = each[i], each[i - 1]
+            if ((r == q) & (r != 0)).any() and ((r == q) | (np.isnan(r) & np.isnan(q))).all() and ms[i] == ms[i - 1] + 1 and v[i] % 1000 != 0:
+                rec("repeat", ms[i], f"{who}: {nice(ms[i])} repeats {nice(ms[i - 1])} exactly", f"Every amount is identical ({inr(v[i])}). The month may have been copied.", float(v[i]))
         if len(v) >= 5:
             for i in range(len(v)):
                 rest = np.delete(v, i)

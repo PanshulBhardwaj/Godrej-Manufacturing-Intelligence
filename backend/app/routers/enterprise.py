@@ -133,8 +133,10 @@ def order_status(oid: int, b: StatusIn, db: Session = Depends(get_db), actor: st
         if not (b.reason or "").strip():
             raise ApiError(422, "reason_required", "Say what you want to know.")
         automation.ask_analysis(db, "order", oid, o.dataset_id, b.reason.strip(), actor)
-    o.status = b.status
-    db.add(AuditLog(action="order_status", detail={"id": oid, "status": b.status, "reason": b.reason}, actor=actor))
+    old, o.status = o.status, b.status
+    if b.status == "cancelled":
+        dc.stop_with_order(db, oid, actor, b.reason)
+    db.add(AuditLog(action="order_status", detail={"id": oid, "status": b.status, "reason": b.reason, "before": {"status": old}, "after": {"status": b.status}}, actor=actor))
     db.commit()
     automation.ENGINE.wake.set()
     return _order(o)
@@ -161,6 +163,15 @@ def export_order(oid: int, db: Session = Depends(get_db)):
 
 
 # ---------- logistics and prices ----------
+def _log(db: Session, action: str, actor: str, before, after, **what) -> None:
+    """Who changed something that plans are built on, with the old and the new values."""
+    db.add(AuditLog(action=action, detail=al.clean({**what, "before": before, "after": after}), actor=actor)); db.commit()
+
+
+def _values(row, keys) -> dict:
+    return {k: getattr(row, k) for k in keys}
+
+
 @router.get("/logistics", tags=["logistics"])
 @remembered
 def logistics(db: Session = Depends(get_db)):
@@ -171,7 +182,9 @@ def logistics(db: Session = Depends(get_db)):
 
 @router.put("/logistics/assumptions", tags=["logistics"])
 def put_assumptions(b: dict[str, float], db: Session = Depends(get_db), actor: str = AdminDep):
+    old = lg.get_assumptions(db)
     out = lg.set_assumptions(db, b)
+    _log(db, "freight_assumptions", actor, old, lg.get_assumptions(db))
     automation.changed(db, "freight", actor)
     return out
 
@@ -192,15 +205,18 @@ def get_calendar(db: Session = Depends(get_db)):
 @router.put("/calendar", tags=["order allocation"])
 def put_calendar(b: CalendarIn, db: Session = Depends(get_db), actor: str = AdminDep):
     """Days on which no plant runs, on top of Sundays. Every plan and every approval uses them."""
-    days = bizcal.set_closed(db, b.closed)
-    db.add(AuditLog(action="calendar", detail={"closed": len(days)}, actor=actor)); db.commit()
+    old, days = bizcal.closed(db), bizcal.set_closed(db, b.closed)
+    _log(db, "calendar", actor, old, days, closed=len(days))
+    bizcal.use(db)
     return {"closed": days}
 
 
 @router.put("/logistics/public-rates", tags=["logistics"])
 def put_public(b: PublicIn, db: Session = Depends(get_db), actor: str = AdminDep):
     """Published market prices for routes without a contracted rate, or the plain estimate from distance."""
+    old = lg.public_on(db)
     lg.set_public(db, b.on)
+    _log(db, "public_freight_prices", actor, old, b.on)
     automation.changed(db, "freight", actor)
     return {"on": b.on}
 
@@ -216,23 +232,31 @@ class LaneIn(BaseModel):
     source: str | None = Field(None, max_length=200)
 
 
+LANE = ("distance_km", "freight_per_truck", "loading_per_truck", "transit_days", "mode", "source", "data_class")
+
+
 @router.put("/logistics/lane", tags=["logistics"])
 def put_lane(b: LaneIn, db: Session = Depends(get_db), actor: str = AdminDep):
     _need(db, Plant, b.plant_id, "Plant"); _need(db, Destination, b.destination_id, "Destination")
     ln = db.scalar(select(LogisticsLane).where(LogisticsLane.plant_id == b.plant_id, LogisticsLane.destination_id == b.destination_id)) or LogisticsLane()
+    old = _values(ln, LANE) if ln.id else None
     for k, v in b.model_dump().items():
         setattr(ln, k, v)
     ln.data_class = "actual"
-    db.add(ln); db.commit()
+    db.add(ln); db.flush()
+    _log(db, "lane_changed", actor, old, _values(ln, LANE), plant_id=b.plant_id, destination_id=b.destination_id)
     automation.changed(db, "freight", actor)
     return {"id": ln.id}
 
 
 @router.delete("/logistics/lane", tags=["logistics"])
-def delete_lane(plant_id: int, destination_id: int, db: Session = Depends(get_db), _=AdminDep):
+def delete_lane(plant_id: int, destination_id: int, db: Session = Depends(get_db), actor: str = AdminDep):
     ln = db.scalar(select(LogisticsLane).where(LogisticsLane.plant_id == plant_id, LogisticsLane.destination_id == destination_id))
     if ln:
-        db.delete(ln); db.commit()
+        old = _values(ln, LANE)
+        db.delete(ln)
+        _log(db, "lane_changed", actor, old, None, plant_id=plant_id, destination_id=destination_id)
+        automation.changed(db, "freight", actor)
     return {"reverted_to_estimate": True}
 
 
@@ -244,10 +268,11 @@ class DestinationIn(BaseModel):
 
 
 @router.post("/destinations", status_code=201, tags=["logistics"])
-def add_destination(b: DestinationIn, db: Session = Depends(get_db), _=AdminDep):
+def add_destination(b: DestinationIn, db: Session = Depends(get_db), actor: str = AdminDep):
     if db.scalar(select(Destination).where(Destination.name == b.name)):
         raise ApiError(409, "duplicate", "This destination already exists.")
-    d = Destination(**b.model_dump()); db.add(d); db.commit()
+    d = Destination(**b.model_dump()); db.add(d); db.flush()
+    _log(db, "destination_added", actor, None, b.model_dump(), id=d.id)
     return {"id": d.id, "name": d.name}
 
 
@@ -260,18 +285,26 @@ class EconIn(BaseModel):
 def put_economics(pid: int, b: EconIn, db: Session = Depends(get_db), actor: str = AdminDep):
     _need(db, Product, pid, "Product")
     e = db.get(ProductEconomics, pid) or ProductEconomics(product_id=pid)
-    for k, v in b.model_dump(exclude_unset=True).items():
+    keys = ("net_selling_price", "units_per_truck", "data_class")
+    old = _values(e, keys)
+    new = b.model_dump(exclude_unset=True)
+    for k, v in new.items():
         setattr(e, k, v)
-    e.data_class, e.source = "actual", "Entered by user"
-    db.add(e); db.commit()
+    was, price = old["net_selling_price"], new.get("net_selling_price")
+    if price is not None and (was is None or float(was) != price):          # the label is about the price; the form sends an unchanged demo price along
+        e.data_class, e.source = "actual", "Entered by user"
+    db.add(e); db.flush()
+    _log(db, "price_changed", actor, old, _values(e, keys), product_id=pid)
     automation.changed(db, "prices", actor)
     return {"product_id": pid}
 
 
 @router.put("/datasets/{did}/order-book", tags=["logistics"])
-def order_book(request: Request, did: int, complete: bool, db: Session = Depends(get_db), _=AdminDep):
+def order_book(request: Request, did: int, complete: bool, db: Session = Depends(get_db), actor: str = AdminDep):
     an.resolve_dataset(db, did)
-    al.set_book_complete(db, did, complete); db.commit()
+    old = al.book_complete(db, did)
+    al.set_book_complete(db, did, complete)
+    _log(db, "order_book", actor, old, complete, dataset_id=did)
     return {"order_book_complete": complete}
 
 
@@ -356,8 +389,8 @@ def measure_outcome(request: Request, did: int, db: Session = Depends(get_db)):
 
 
 @router.get("/decisions", tags=["decisions"])
-def list_decisions(request: Request, db: Session = Depends(get_db)):
-    return dc.overview(db, hide=() if "workforce" in current(request).data else ("manpower",))
+def list_decisions(request: Request, dataset_id: int | None = None, db: Session = Depends(get_db)):
+    return dc.overview(db, hide=() if "workforce" in current(request).data else ("manpower",), dataset_id=dataset_id)
 
 
 class MoveIn(BaseModel):
@@ -391,6 +424,9 @@ class ProfileIn(BaseModel):
     custom: dict[str, str] | None = None
 
 
+PROFILE = ("address", "latitude", "longitude", "shifts_per_day", "custom", "data_class")
+
+
 def _readiness(db, p: Plant) -> dict:
     pf_ = db.get(PlantProfile, p.id)
     comp = list(db.scalars(select(PlantProduct).where(PlantProduct.plant_id == p.id, PlantProduct.is_compatible.is_(True))))
@@ -400,21 +436,29 @@ def _readiness(db, p: Plant) -> dict:
     return {"checks": checks, "can_activate": all(c["ok"] for c in checks if c["required"])}
 
 
+def need_ready(db, p: Plant) -> None:
+    miss = [c["label"].lower() for c in _readiness(db, p)["checks"] if c["required"] and not c["ok"]]
+    if miss:
+        raise ApiError(422, "not_ready", "Before activating, add: " + " and ".join(miss) + ".")
+
+
 @router.get("/master/plants/{pid}/profile", tags=["master data"])
 def get_profile(pid: int, db: Session = Depends(get_db)):
     p = _need(db, Plant, pid, "Plant")
     x = db.get(PlantProfile, pid)
-    return {"plant_id": pid, "status": p.status, **{k: getattr(x, k, None) for k in ("address", "latitude", "longitude", "shifts_per_day", "custom", "data_class")}, **_readiness(db, p)}
+    return {"plant_id": pid, "status": p.status, **{k: getattr(x, k, None) for k in PROFILE}, **_readiness(db, p)}
 
 
 @router.put("/master/plants/{pid}/profile", tags=["master data"])
-def put_profile(pid: int, b: ProfileIn, db: Session = Depends(get_db), _=AdminDep):
+def put_profile(pid: int, b: ProfileIn, db: Session = Depends(get_db), actor: str = AdminDep):
     _need(db, Plant, pid, "Plant")
     x = db.get(PlantProfile, pid) or PlantProfile(plant_id=pid)
+    old = _values(x, PROFILE)
     for k, v in b.model_dump(exclude_unset=True).items():
         setattr(x, k, v)
     x.data_class = "actual"
-    db.add(x); db.commit()
+    db.add(x)
+    _log(db, "plant_profile", actor, old, _values(x, PROFILE), id=pid)
     return get_profile(pid, db)
 
 
@@ -430,11 +474,10 @@ def lifecycle(pid: int, b: LifecycleIn, db: Session = Depends(get_db), actor: st
     if p.status not in allowed[b.action]:
         raise ApiError(409, "bad_transition", f"A plant that is {p.status.lower()} cannot be {b.action}d." if b.action.endswith("e") else f"You cannot {b.action} a plant that is {p.status.lower()}.")
     if b.action == "activate":
-        miss = [c["label"].lower() for c in _readiness(db, p)["checks"] if c["required"] and not c["ok"]]
-        if miss:
-            raise ApiError(422, "not_ready", "Before activating, add: " + " and ".join(miss) + ".")
+        need_ready(db, p)
+    old = p.status
     p.status = {"activate": "Operational", "deactivate": "Inactive", "archive": "Archived", "restore": "Inactive"}[b.action]
-    db.add(AuditLog(action="plant_" + b.action, detail={"id": pid}, actor=actor)); db.commit()
+    _log(db, "plant_" + b.action, actor, {"status": old}, {"status": p.status}, id=pid)
     return get_profile(pid, db)
 
 
@@ -510,7 +553,8 @@ def conversation(cid: int, request: Request, db: Session = Depends(get_db)):
 
 @router.delete("/assistant/conversations/{cid}", tags=["assistant"])
 def delete_conversation(cid: int, request: Request, db: Session = Depends(get_db)):
-    db.delete(gate.own_conversation(db, current(request), cid)); db.commit()
+    a = current(request)
+    db.delete(gate.own_conversation(db, a, cid)); db.add(AuditLog(action="conversation_deleted", detail={"id": cid}, actor=a.name)); db.commit()
     return {"deleted": cid}
 
 

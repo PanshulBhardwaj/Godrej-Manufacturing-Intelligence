@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..database import get_db
 from ..models import AuditLog, DataCorrection, Plant, Product, UploadBatch
+from ..services import analytics as an
 from ..services import automation, bizdata
 from ..services import ingestion as ing
+from ..services.ingestion import safe_zip
 from ..services.analytics import ApiError
 from ..services.reports import XLSX_SAFE, safe_cells
 from .common import AdminDep
@@ -27,21 +29,6 @@ def _get_upload(db: Session, uid: int) -> UploadBatch:
     if not up:
         raise ApiError(404, "upload_not_found", f"Upload {uid} does not exist.")
     return up
-
-
-def _safe_zip(data: bytes):
-    """An .xlsx is a zip. Refuse one that would unpack to something enormous, or that carries macros."""
-    import io
-    import zipfile
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            inside = z.infolist()
-    except zipfile.BadZipFile:
-        raise ApiError(422, "corrupt_file", "This does not look like a valid .xlsx file.") from None
-    if sum(i.file_size for i in inside) > 400 * 1024 * 1024 or len(inside) > 5000:
-        raise ApiError(413, "file_too_large", "This workbook unpacks to more than 400 MB. Save only the sheet you need.")
-    if any(i.filename.lower().endswith("vbaproject.bin") for i in inside):
-        raise ApiError(415, "macros", "This workbook contains macros. Save it as a normal .xlsx file and upload it again.")
 
 
 def _load(up: UploadBatch, sheet: str | None = None):
@@ -62,13 +49,13 @@ def _preview(db: Session, up: UploadBatch, sheet: str | None = None):
 
 
 @router.post("/uploads", status_code=201)
-async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db), actor: str = AdminDep):
+def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db), actor: str = AdminDep):
     s = get_settings()
     name = Path(file.filename or "upload").name
     ext = Path(name).suffix.lower()
     if ext not in ing.ALLOWED_EXT:
         raise ApiError(415, "unsupported_format", f"'{ext or 'no extension'}' files are not supported. Upload CSV or Excel (.xlsx/.xls).")
-    data = await file.read(s.max_upload_mb * 1024 * 1024 + 1)
+    data = file.file.read(s.max_upload_mb * 1024 * 1024 + 1)
     if len(data) > s.max_upload_mb * 1024 * 1024:
         raise ApiError(413, "file_too_large", f"File exceeds the {s.max_upload_mb} MB limit.")
     if not data:
@@ -76,7 +63,7 @@ async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db
     if ext == ".xlsx" and not data.startswith(b"PK"):
         raise ApiError(422, "corrupt_file", "This does not look like a valid .xlsx file.")
     if ext == ".xlsx":
-        _safe_zip(data)
+        safe_zip(data)
     safe = f"{uuid.uuid4().hex}{ext}"           # never trust client file names for paths
     path = s.upload_path / safe
     path.write_bytes(data)
@@ -143,20 +130,26 @@ def import_upload(uid: int, b: ImportIn, db: Session = Depends(get_db), actor: s
         raise ApiError(409, "already_imported", "This upload was already imported.")
     if not b.dataset_name.strip() and not b.append_to_dataset_id:
         raise ApiError(422, "name_required", "Give the dataset a name.")
-    if b.sheet:
-        up.sheet_name = b.sheet
     df, _ = _load(up, b.sheet)
-    before = bizdata.totals(db, b.append_to_dataset_id, "production") if b.append_to_dataset_id else {"rows": 0, "total": 0}
+    if b.append_to_dataset_id:
+        an.resolve_dataset(db, b.append_to_dataset_id)
     out = ing.import_upload(db, up, df, b.mapping, dataset_name=b.dataset_name.strip(), source=b.source, data_type=b.data_type,
                              append_to=b.append_to_dataset_id, create_missing=b.create_missing_master, actor=actor, answers=b.answers)
-    fixes = bizdata.production_fixes(df, b.mapping)
-    bizdata.keep_corrections(db, uid, fixes)
-    for a in out.pop("questions"):                       # every answer that changed a meaning is written down with the person
-        db.add(DataCorrection(upload_id=uid, row=None, field=a["field"], original=a["what"][:500], corrected=a[a["answer"] or "no"][:500], rule="answered by a person" if a["answer"] else "not answered: left as it was", approved_by=actor if a["answer"] else None))
-    bizdata.remember(db, "production", df.columns, b.mapping, actor)
-    out["version"], out["corrections"] = bizdata.add_version(db, up.dataset_id, "production", "import", uid, before, actor, out["imported"]).number, len(fixes)
-    automation.emit(db, "dataset.imported", f"upload:{uid}", up.dataset_id, {"upload_id": uid}, actor)      # refreshes the automatic reports
-    db.commit()
+    try:
+        if b.sheet:
+            up.sheet_name = b.sheet
+        before = bizdata.totals(db, b.append_to_dataset_id, "production", without_upload=uid) if b.append_to_dataset_id else {"rows": 0, "total": 0}
+        fixes = bizdata.production_fixes(df, b.mapping)
+        bizdata.keep_corrections(db, uid, fixes)
+        for a in out.pop("questions"):                       # every answer that changed a meaning is written down with the person
+            db.add(DataCorrection(upload_id=uid, row=None, field=a["field"], original=a["what"][:500], corrected=a[a["answer"] or "no"][:500], rule="answered by a person" if a["answer"] else "not answered: left as it was", approved_by=actor if a["answer"] else None))
+        bizdata.remember(db, "production", df.columns, b.mapping, actor)
+        out["version"], out["corrections"] = bizdata.add_version(db, up.dataset_id, "production", "import", uid, before, actor, out["imported"]).number, len(fixes)
+        automation.emit(db, "dataset.imported", f"upload:{uid}", up.dataset_id, {"upload_id": uid}, actor)      # refreshes the automatic reports
+        db.commit()
+    except Exception:
+        ing.failed(db, uid)
+        raise
     automation.ENGINE.wake.set()
     return out
 

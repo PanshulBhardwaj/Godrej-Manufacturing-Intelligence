@@ -118,16 +118,14 @@ def _materials(db, ds_id, today) -> dict[str, dict]:
     """How fast each raw material is used: opening count + receipts - closing count, over the counted period."""
     st = pd.DataFrame(db.execute(select(StockRecord.date, StockRecord.item, StockRecord.units).where(StockRecord.dataset_id == ds_id, StockRecord.product_id.is_(None))).all(), columns=["date", "item", "units"])
     pu = pd.DataFrame(db.execute(select(PurchaseRecord.order_date, PurchaseRecord.received_date, PurchaseRecord.material, PurchaseRecord.quantity, PurchaseRecord.rejected_quantity).where(PurchaseRecord.dataset_id == ds_id)).all(), columns=["ordered", "received", "material", "qty", "rej"])
-    out = {}
+    out, bought = {}, dict(list(pu[pu.received.notna()].groupby(pu.material.str.lower())))
     for item, g in st.groupby("item"):
         c = g.groupby("date").units.sum().sort_index()
-        p = pu[(pu.material.str.lower() == item.lower()) & pu.received.notna()]
-        use = []
-        for a, b in zip(c.index[:-1], c.index[1:]):
-            got = p[(p.received > a) & (p.received <= b)]
-            days = (b - a).days
-            if days > 0:
-                use.append(max(0.0, c[a] + float((got.qty - got.rej.fillna(0)).sum()) - c[b]) / days)
+        p = bought.get(item.lower(), pu.iloc[:0])
+        q = p.sort_values("received", kind="stable")
+        came, at = np.concatenate([[0.0], np.nancumsum((q.qty - q.rej.fillna(0)).to_numpy(float))]), np.searchsorted(pd.DatetimeIndex(q.received), pd.DatetimeIndex(c.index), side="right")      # usable receipts up to each count
+        days, left = np.diff(pd.DatetimeIndex(c.index).to_numpy()).astype("timedelta64[D]").astype(int), c.to_numpy(float)
+        use = [max(0.0, left[i] + float(came[at[i + 1]] - came[at[i]]) - left[i + 1]) / n for i, n in enumerate(days) if n > 0]
         lt = (pd.to_datetime(p.received) - pd.to_datetime(p.ordered)).dt.days
         out[item] = {"per_day": float(np.mean(use)) if use else None, "sd_day": float(np.std(use, ddof=1)) if len(use) > 2 else None, "lead": float(lt.mean()) if len(lt) else None, "lead_sd": float(lt.std(ddof=1)) if len(lt) > 2 else None, "counts": len(c)}
     return out
@@ -153,9 +151,9 @@ def stock(db: Session, dataset_id: int | None, service: float = 0.95, review_day
     for m, due, qty in db.execute(select(PurchaseRecord.material, PurchaseRecord.promised_date, PurchaseRecord.quantity).where(PurchaseRecord.dataset_id == ds.id, PurchaseRecord.order_date <= last, or_(PurchaseRecord.received_date.is_(None), PurchaseRecord.received_date > last))):
         if due and due < last - timedelta(days=60):
             continue                                                       # two months late: more likely a missing receipt than a delivery on its way
-        a, b = opened.get(m.lower(), (0.0, None))
+        a, b = opened.get(m.lower(), (0.0, []))
         due = max(due, last) if due else None                              # a late delivery can still come today at the earliest
-        opened[m.lower()] = (a + float(qty), min(x for x in (b, due) if x) if b or due else None)
+        opened[m.lower()] = (a + float(qty), b + ([(due, float(qty))] if due else []))
     for item, g in d.groupby("item"):
         pid, have = (int(g.pid.iloc[0]) if pd.notna(g.pid.iloc[0]) else None), float(g.units.sum())
         val = float((g.units * g.value).sum() / g.units.sum()) if g.value.notna().all() and g.units.sum() > 0 else None
@@ -177,11 +175,15 @@ def stock(db: Session, dataset_id: int | None, service: float = 0.95, review_day
         safety = z * math.sqrt((L + review_days) * sd ** 2 + day ** 2 * sL ** 2)
         point, target = day * L + safety, day * (L + review_days) + safety
         cover = have / day if day > 0 else None
-        out_on = last + timedelta(days=int(cover)) if cover is not None and cover < 3650 else None
         excess = max(0.0, have - day * 90 - safety) if day > 0 else have
-        coming, first = opened.get(item.lower(), (0.0, None)) if not pid else (0.0, None)
-        saved = bool(first and out_on and first <= out_on)               # an open purchase is promised before the stock ends
-        st = "urgent" if cover is not None and cover < L and not saved else "order" if have + coming <= point else "excess" if excess > 0.15 * have else "ok"
+        coming, due = opened.get(item.lower(), (0.0, [])) if not pid else (0.0, [])
+        first, lasts = min((x for x, _ in due), default=None), cover     # lasts: days until the stock ends, with every delivery that comes before that
+        for on, qty in sorted(due):
+            if lasts is None or (on - last).days > int(lasts):
+                break
+            lasts += qty / day
+        out_on = last + timedelta(days=int(lasts)) if lasts is not None and lasts < 3650 else None
+        st = "urgent" if lasts is not None and lasts < L else "order" if have + coming <= point else "excess" if excess > 0.15 * have else "ok"
         items.append({**r, "status": st, "forecast": None if out_on is None else "past" if out_on < now else "ahead", "per_day": day, "days_cover": cover, "runs_out": str(out_on) if out_on else None, "lead_days": L, "safety_stock": safety, "order_point": point, "on_order": coming, "next_delivery": str(first) if first else None, "order_now": max(0.0, target - have - coming) if st in ("urgent", "order") else 0.0, "excess_units": excess, "excess_value": excess * val if val is not None else None, "unit_value": val})
     rank = {"urgent": 0, "order": 1, "excess": 2, "ok": 3, "unknown": 4}
     items.sort(key=lambda i: (rank[i["status"]], i.get("days_cover") or 1e9))

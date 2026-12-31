@@ -5,7 +5,6 @@ from fastapi import Cookie, Depends, Header, Query, Request
 
 from ..config import get_settings
 from ..database import SessionLocal
-from ..models import AuditLog
 from ..services import access as ac
 from ..services.analytics import ApiError, Filters
 
@@ -16,16 +15,11 @@ def guard(request: Request, x_access_key: str | None = Header(None), x_admin_tok
     if not path.startswith("/api/") or path in ac.PUBLIC:
         return
     with SessionLocal() as db:
-        a = ac.resolve(db, x_access_key, x_admin_token, gmi_session)
+        a = request.state.access = ac.resolve(db, x_access_key, x_admin_token, gmi_session)
         if gmi_session and not x_access_key and a.controlled and request.method not in ac.SAFE and x_requested_with != "gmi":
             raise ApiError(403, "cross_site", "This request did not come from the app.")      # another website cannot add this header
-        request.state.access = a
         if a.controlled:
-            try:
-                ac.check_request(a, request.method, path)
-            except ApiError as x:
-                db.add(AuditLog(action="access_denied", detail={"method": request.method, "path": path[:200], "reason": x.message}, actor=a.name)); db.commit()
-                raise
+            ac.check_request(a, request.method, path)              # main.api_error writes every refusal to the audit log
 
 
 def current(request: Request) -> ac.Access:

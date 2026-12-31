@@ -32,7 +32,7 @@ The automations run inside the server process. Run **one** process. No browser h
 
 ## 7. Backup and recovery
 Compose makes a dump every day in `./backups` and keeps 7. Copy them to another machine.
-Restore into an empty database: `pg_restore --no-owner -d <database> <file>.dump`, then start the app against it. Practise this once before the pilot starts.
+Restore into an empty database: `pg_restore --no-owner -d <database> <file>.dump`, then start the app against it. Practise this once before the pilot starts. Checked backups and a rehearsal script: [BACKUP_RECOVERY_REPORT.md](BACKUP_RECOVERY_REPORT.md).
 
 ## 8. If something is wrong
 | What you see | What to do |

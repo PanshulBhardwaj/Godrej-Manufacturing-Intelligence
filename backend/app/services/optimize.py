@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..models import OptimizationResult, Product
 from . import analytics as an
+from . import allocation as al
 from . import bizcal
 from . import recommend as rc
 from .analytics import ApiError
@@ -64,11 +65,6 @@ def _primary(s, x, P, objective):
         return s.Sum([p["rej"] * x[i] for i, p in enumerate(P)])
     if objective == "risk":
         return s.Sum([p["risk"] * x[i] for i, p in enumerate(P)])
-    if objective == "time":
-        t = s.NumVar(0, s.infinity(), "T")
-        for i, p in enumerate(P):
-            s.Add(x[i] <= p.get("eff_t", p["eff"]) * t)
-        return t
     if objective == "balance":
         u = s.NumVar(0, 1, "u")
         for i, p in enumerate(P):
@@ -86,6 +82,10 @@ class Quantities(list):
 def _solve(P, net, min_batch, objective):
     if not P:
         return None
+    if objective == "time":                      # the smallest number of working days that is enough, then the cheapest plan that keeps it
+        last = max(_days(p, p["cap"]) for p in P)
+        n = al._first(1, last, lambda n: _solve(_within(P, n), net, min_batch, "cost") is not None)
+        return _solve(_within(P, n), net, min_batch, "cost")
     s, x = _model(P, net, min_batch)
     expr = _primary(s, x, P, objective)
     s.Minimize(expr)
@@ -113,12 +113,26 @@ def _solve(P, net, min_batch, objective):
     return Quantities(q, proven)
 
 
+def _can(p, n):
+    """Units plant p can make in n working days, after its approved orders and any outage. The one rule behind the capacity, the dates and the earliest day."""
+    if n <= 0:
+        return 0.0
+    if p.get("room") is None:
+        full = p["eff"] * n
+    else:
+        full = p["memo"][n] if n in p["memo"] else p["memo"].setdefault(n, p["room"](bizcal.after(p["start"], n)))
+    lost, off = p.get("lost_equiv", 0), p.get("out_off", 0)
+    return full if not lost or n <= off else max(_can(p, off), full - p["eff"] * lost, 0.0)
+
+
 def _days(p, v):
-    """Working days plant p needs for v units; an outage that starts before it finishes adds its lost days."""
-    work, lost = v / p["eff"], p.get("lost_equiv", 0)
-    if lost and p.get("out_off", 0) < work:
-        work += lost                     # rounded once, so a plan inside capacity can never end after the window
-    return max(1, math.ceil(work - 1e-9))
+    """Working days plant p needs for v units."""
+    return al._first(1, 3000, lambda n: _can(p, n) >= v - 1e-6)
+
+
+def _within(P, n):
+    """The same plants, each with only the units it can finish in n working days."""
+    return [{**p, "cap": min(p["cap"], math.floor(_can(p, n) + 1e-6))} for p in P]
 
 
 def _plan_metrics(P, q, net, start, win_days):
@@ -158,7 +172,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
 
     base = rc.recommend(db, {"dataset_id": req.get("dataset_id"), "product_id": prod.id, "quantity": max(net, 1.0), "start_date": start,
                              "deadline": window_end, "min_acceptance_pct": req.get("min_acceptance_pct"), "objective": "balanced",
-                             "history_from": req.get("history_from"), "history_to": req.get("history_to"), "_allow_partial": True, "_ignore_commitments": req.get("_ignore_commitments")},
+                             "history_from": req.get("history_from"), "history_to": req.get("history_to"), "_allow_partial": True, "_ignore_commitments": req.get("_ignore_commitments"), "_rooms": True},
                        persist=False)
     excluded = list(base["excluded"])
     P = []
@@ -176,7 +190,8 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
         rel = [crit[k] for k in ("machine", "delivery", "quality", "materials") if k in crit]
         P.append({"plant_id": r["plant_id"], "plant": r["plant"], "cost": r["est_unit_cost"], "rej": r["rejection_rate"],
                   "eff": r["effective_daily_output"], "cap": r["max_units_by_deadline"], "free_daily": r["free_daily_capacity"],
-                  "committed": r["committed_daily"], "daily_cap": r["daily_capacity"], "acc": r["acceptance_rate"],
+                  "room": base["_rooms"].get(r["plant_id"]), "start": start, "memo": {},
+                  "committed": None if r["committed_daily"] is None else r["committed_daily"] + r["booked_units"] / max(1, rc._wd(start, window_end)), "daily_cap": r["daily_capacity"], "acc": r["acceptance_rate"],
                   "risk": (100 - float(np.mean(rel))) / 100 if rel else 0.5, "overall_rank": r["overall_plant_rank"], "row": r})
 
     wd_window = rc._wd(start, window_end)
@@ -192,8 +207,8 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
         days_hit, le = seen.setdefault(p["plant_id"], {}), 0.0
         for n in range((b - a).days + 1 if b >= a else 0):
             d = a + timedelta(days=n)
-            if d.weekday() != 6 and (1 - rem) > days_hit.get(d, 0):
-                le += (1 - rem) - days_hit.get(d, 0)
+            if (1 - rem) > days_hit.get(d, 0):
+                le += ((1 - rem) - days_hit.get(d, 0)) * base["_share"](p["plant_id"], d)      # on the plant's own calendar
                 days_hit[d] = 1 - rem
         if le <= 0:
             notes_out.append(f"{p['plant']}: the outage falls outside the planning window, so it has no effect.")
@@ -203,8 +218,11 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
         p["lost_units"] = p.get("lost_units", 0) + lost_units
         p["cap"] = max(0.0, p["cap"] - lost_units)
         p["out_off"] = max(0, rc._wd(start, a) - 1) if a > start else 0
-        p["eff_t"] = p["cap"] / max(wd_window, 1) if p["cap"] > 0 else 1e-9
         notes_out.append(f"{p['plant']} loses about {le:.0f} working days ({lost_units:,.0f} units of capacity) to the outage.")
+    for p in P:
+        p["cap"] = math.floor(p["cap"] + 1e-6)      # half units at two plants are not one unit
+        if p["plant_id"] in base["_booked"]:
+            notes_out.append(f"{p['plant']}: its approved orders come first and are already subtracted.")
     out = {"dataset": base["dataset"], "product": base["product"],
            "request": {"quantity": qty, "inventory_on_hand": inv, "net_quantity": net, "objective": objective, "objective_label": OBJECTIVES[objective],
                        "start_date": str(start), "deadline": str(deadline) if deadline else None, "planning_window_end": str(window_end),
@@ -214,7 +232,7 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
            "excluded": excluded, "allocation": [], "alternatives": [], "constraints": [], "explanation": [], "status": "optimal",
            "disclaimer": "Estimates from historical performance; not a quote, a booking or a guarantee of savings.", "assumptions": config()["assumptions"]}
 
-    out["outage_notes"] = notes_out
+    out["outage_notes"], out["notices"] = notes_out, rc.not_checked(db, [p["plant_id"] for p in P])
     if net == 0:
         out.update(status="no_production_needed", message="Inventory on hand already covers the order; nothing needs to be produced.")
         return _save(db, out, prod, actor, persist)
@@ -225,7 +243,8 @@ def optimize(db: Session, req: dict, actor: str | None = None, persist: bool = T
     total_cap = sum(p["cap"] for p in P)
     if total_cap < net:
         eff_sum = sum(p["eff"] for p in P)
-        need = next((n for n in range(1, 3000) if sum(p["eff"] * max(0.0, n - p.get("lost_equiv", 0)) for p in P) >= net), None) if eff_sum else None
+        need = al._first(1, 3000, lambda n: sum(math.floor(_can(p, n) + 1e-6) for p in P) >= net) if eff_sum else None
+        need = None if need == 3000 else need
         earliest = str(bizcal.after(start, need)) if need else None
         out.update(status="infeasible", message=(f"Even using every eligible plant, only about {total_cap:,.0f} of the {net:,.0f} units can be produced by {window_end}. "
                    f"Shortfall: {net - total_cap:,.0f} units. " + (f"Producing the full quantity would take about {need} working days (earliest completion {earliest}) if capacity is unchanged." if earliest else "")),

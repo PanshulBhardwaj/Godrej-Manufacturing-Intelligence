@@ -33,7 +33,7 @@ def put_tour(b: TourIn, request: Request, db: Session = Depends(get_db)):
 
 
 class UserIn(BaseModel):
-    name: str = Field(min_length=2, max_length=120, pattern=r"\S")
+    name: str = Field(min_length=2, max_length=80, pattern=r"\S")       # as long as the history can hold
     role: str
     plant_ids: list[int] = []
     password: str | None = Field(None, max_length=200)
@@ -61,6 +61,7 @@ def add_user(b: UserIn, db: Session = Depends(get_db), actor: str = AdminDep):
     u, key = ac.add_user(db, b.name, b.role, b.plant_ids, actor)
     if b.password:
         ac.set_password(db, u, b.password, actor)
+    db.commit()
     return {**ac.user_view(u), "access_key": key}
 
 
@@ -70,10 +71,11 @@ def change_user(uid: int, b: UserPatch, db: Session = Depends(get_db), actor: st
     if not u:
         raise ApiError(404, "not_found", "User not found.")
     key = ac.change_user(db, u, actor, b.role, b.plant_ids, b.active, b.new_key)
-    if b.password:
-        ac.set_password(db, u, b.password, actor)
     if b.all_datasets or b.datasets is not None:
         ac.set_datasets(db, u, None if b.all_datasets else b.datasets, actor)
+    if b.password:
+        ac.set_password(db, u, b.password, actor)
+    db.commit()
     return {**ac.user_view(u), **({"access_key": key} if key else {})}
 
 

@@ -356,6 +356,28 @@ def test_lifecycle_and_measured_result(client, ds):
             db.commit()
 
 
+def test_following_many_decisions_at_once_gives_what_each_gives_alone(client, ds):
+    """The run reads the records once and works out orders with the same start once. Each result must be the one of the decision alone, measured ones included."""
+    cut, move = "Cut labour cost on Cinthol Original at Malanpur Plant", "Move Cinthol Original volume to lower-cost plants"
+    many = [(cut, "labour", 8), (move, "shift_volume", 8), ("Order A", "order_allocation", 8), ("Order B", "order_allocation", 8), ("Order C", "order_allocation", 12),
+            (cut, "order_allocation", 8), (move, "order_allocation", 8)]                          # a person can choose any title and category
+    with SessionLocal() as db:
+        new = [Decision(title=t, category=c, dataset_id=ds, status="in_progress", expected_saving=1) for t, c, _ in many]
+        db.add_all(new); db.flush()
+        db.add_all([DecisionOutcome(decision_id=d.id, started_on=date(2026, m, 1)) for d, (_, _, m) in zip(new, many)]); db.commit(); ids = [d.id for d in new]
+    try:
+        assert go(client, "decision_tracking", ds).status == "succeeded"
+        with SessionLocal() as db:
+            got = [{k: v for k, v in db.get(DecisionOutcome, i).evaluation.items() if k not in ("at", "run")} for i in ids]
+            assert got == [json.loads(json.dumps(dc.evaluate(db, db.get(Decision, i), date(2026, m, 1)))) for i, (_, _, m) in zip(ids, many)]
+        assert [g["state"] for g in got[:2]] == ["measured"] * 2 and got[4]["state"] == "too_early"
+    finally:
+        with SessionLocal() as db:
+            for i in ids:
+                db.delete(db.get(DecisionOutcome, i)); db.flush(); db.delete(db.get(Decision, i))
+            db.commit()
+
+
 def test_too_early_is_said(client, ds):
     with SessionLocal() as db:
         d = Decision(title="Cut rejects on Cinthol Original at Malanpur Plant", category="rejects", dataset_id=ds, status="in_progress", expected_saving=1); db.add(d); db.commit()

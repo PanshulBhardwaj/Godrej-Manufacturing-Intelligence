@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..models import CustomerOrder, Decision, Destination, OrderInbox, Product
 from . import analytics as an
-from . import bizcal, demand, orderstate, plain, roi, savings, severity, timetable
+from . import bizcal, demand, orderstate, plain, planner, roi, savings, severity, timetable
 from .allocation import inr
 
 W = {
@@ -22,7 +22,7 @@ W = {
     "h_v": ("{n} of {m} on track", "{m} में से {n} ठीक"), "h_t": ("Needs attention: {a}", "मदद चाहिए: {a}"), "h_w": ("Keep an eye on: {a}", "नज़र रखें: {a}"), "h_g": ("No plant stands out", "किसी प्लांट में बड़ी समस्या नहीं"),
     "s_t": ("Largest identified opportunity. Not yet validated by finance", "सबसे बड़ा पहचाना गया मौका। वित्त ने अभी नहीं जाँचा"),
     "r_v": ("{n} of {m} open", "{m} खुले में से {n}"), "r_overdue": ("{n} overdue", "{n} की तारीख निकली"), "r_delayed": ("{n} delayed", "{n} देर से"), "r_risk": ("{n} at risk", "{n} जोखिम में"), "r_soon": ("{n} due soon", "{n} जल्द देना है"), "r_unknown": ("{n} without a plan", "{n} बिना योजना के"), "r_ok": ("All are on track by their plans", "सभी अपनी योजना के हिसाब से समय पर"), "r_0": ("No open orders", "कोई खुला ऑर्डर नहीं"),
-    "capacity": ("Line time booked", "लाइन का बुक समय"), "materials": ("Material shortages", "सामान की कमी"), "unplanned": ("Orders without a plan", "बिना योजना के ऑर्डर"), "spend": ("Production cost", "उत्पादन खर्च"), "verified": ("Verified savings", "जाँची हुई बचत"), "exposure": ("Value of orders at risk", "जोखिम वाले ऑर्डर का मूल्य"),
+    "capacity": ("Line time booked", "लाइन का बुक समय"), "materials": ("Material shortages", "सामान की कमी"), "unplanned": ("Orders without a plan", "बिना योजना के ऑर्डर"), "spend": ("Production cost", "उत्पादन खर्च"), "verified": ("Verified savings", "जाँची हुई बचत"), "exposure": ("Cost of orders at risk", "जोखिम वाले ऑर्डर की लागत"),
     "c_t": ("Next 7 days. {h} hours are still free", "अगले 7 दिन। {h} घंटे खाली हैं"), "m_t": ("{n} short, {m} below the point to order again", "{n} कम, {m} दोबारा मँगाने के स्तर से नीचे"), "m_0": ("Enough for the approved orders", "मंज़ूर ऑर्डर के लिए काफ़ी"), "u_t": ("{a} not planned, {b} wait for approval", "{a} की योजना नहीं, {b} मंज़ूरी के इंतज़ार में"),
     "sp_t": ("{a} to {b}", "{a} से {b}"), "v_0": ("Nothing yet", "अभी कुछ नहीं"), "v_t0": ("Finance has not verified a saving", "वित्त ने अभी कोई बचत नहीं जाँची"), "v_t": ("After costs, from {n} finished projects", "खर्च घटाकर, {n} पूरे काम से"), "e_t": ("Delivered cost of {n} orders that are overdue, delayed or at risk", "देर वाले या जोखिम वाले {n} ऑर्डर की लागत"),
 }
@@ -75,15 +75,16 @@ def build(db: Session, f: an.Filters, role: str, lang: str = "en", may=lambda p:
         c = now[now.total_cost.notna()]
         if role in ORDER and "spend" in ORDER[role] and may("profit/summary") and len(c):
             k("spend", plain._inr(float(c.total_cost.sum()), lang), t("sp_t", a=plain.long_day(last - timedelta(days=27), lang), b=plain.long_day(last, lang)), "info", "/profit", float(c.total_cost.sum()))
-    fits = orderstate.clashes(db, ds.id, f.scope) if may("schedule") or may("approvals") else []
+    R = planner.load(db, ds.id) if may("schedule") or may("approvals") or may("materials") else None
+    fits = orderstate.clashes(db, ds.id, f.scope, R) if may("schedule") or may("approvals") else []
     if may("schedule"):
-        b = timetable.board(db, ds.id, None, today, 7, f.scope)
+        b = timetable.board(db, ds.id, None, today, 7, f.scope, R)
         op, us = sum(l["minutes_open"] for p in b["plants"] for l in p["lines"]), sum(l["minutes_used"] for p in b["plants"] for l in p["lines"])
         if op:
             k("capacity", f"{us / op * 100:.0f}%", t("c_t", h=f"{(op - us) / 60:,.0f}"), "warning" if us / op > .9 else "good", "/schedule", us / op)
         for x in fits:
             need(f"fit{x['kind']}{x['order_id']}-{x['plant_id']}-{x['when']}", sev["material_short" if x["kind"] == "material" else "order_risk"], {"time": "An approved order no longer fits the schedule", "people": "Too few people for approved work", "material": "Material runs short for approved work"}[x["kind"]], short(x["plant"]), x["text"], "It will be late if nothing is changed.", plain.long_day(date.fromisoformat(x["when"][:10]), "en"), "Look at the schedule" if x["kind"] != "material" else "Look at the materials", "/schedule" + ("?tab=materials" if x["kind"] == "material" else ""))
-        m = timetable.materials(db, ds.id, f.scope, False)
+        m = timetable.materials(db, ds.id, f.scope, False, R)
         if m["rows"]:
             k("materials", str(m["short"]), t("m_t", n=m["short"], m=m["below_reorder"]) if m["short"] or m["below_reorder"] else t("m_0"), sev["material_short"] if m["short"] else "warning" if m["below_reorder"] else "good", "/schedule?tab=materials", m["short"])
     known = [p for p in ps if p["light"] != "none"]

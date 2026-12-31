@@ -55,3 +55,19 @@ Benefit = cost without the change − real cost + corrections. Net = benefit −
 
 ## Assumptions
 One company time zone. Units are made evenly while a line runs. Changeovers need no extra crew. Material is used evenly with the work.
+
+## Rules shared by the other tools (since 31 December 2026)
+
+- **Free capacity:** Select a Production Plant, the split tool and Orders use one calculation (`allocation.free_units`): approved orders of every product come first, and all products of a plant share its daily limit. Days in the past and closed days are not capacity.
+- **Lines, shifts, people, materials and the time for changeovers** count in all these tools where they are set up. What changeovers and freight cost counts only in Orders and What-If, and only an approved order reserves time. The other tools say so next to the result.
+- **An outage** takes the plant's own working days: a Sunday counts where Sunday is worked, a closed day never does.
+- **Select a Production Plant** counts units made. It shows the cost of a good unit too, and names the plant that is cheapest when rejects count. Its score still uses the cost of a unit made. Freight is counted only in Orders.
+- **Fastest split:** the smallest number of working days that is enough, then the cheapest plan that keeps it.
+- **Savings from moving volume, spare capacity and capacity used** stay within what the whole plant has left, not only the line of one product.
+- **Approved savings** are added, but moving a product away from a plant and making it cheaper at that plant overlap: only the larger one counts.
+- **Realised savings** use the figure of finance once it exists. Until then the amount is called reported, not verified. The cost of the change is not deducted there; Evidence shows it.
+- **Downtime:** units not made × (price × share of good units − cost).
+- **Stock:** every open purchase helps only for as long as its quantity lasts.
+- **Investment budget:** pays for the equipment and the working capital.
+
+Open business questions: what an order's saving is compared with (today: choosing on manufacturing cost alone), whether Trial plants count in network plans, whether the cost of a unit stays the same when volume moves, and whether half of the gap to the best plant is a fair target.

@@ -17,7 +17,7 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Destination, PastOrder, Plant, Product, ReplayRun
+from ..models import AuditLog, Destination, PastOrder, Plant, Product, ReplayRun
 from . import allocation as al
 from . import analytics as an
 from . import bizcal, logistics as lg, planner
@@ -173,5 +173,5 @@ def example_orders(db: Session, dataset_id: int | None, actor: str) -> dict:
             continue
         pr, pl = rnd.choices(g, weights=[v for _, v in g])[0][0]
         db.add(PastOrder(dataset_id=ds.id, reference=f"EXAMPLE-{i + 1:03d}", decided_on=d, product_id=int(pr), plant_id=int(pl), destination_id=rnd.choice(cities), quantity=max(1, round(trucks[pr] * rnd.uniform(.6, 4))), due_date=d + timedelta(days=rnd.choice([14, 21, 30])), is_demo=True, updated_by=actor)); n += 1
-    db.commit()
+    db.add(AuditLog(action="example_orders_added", detail={"dataset_id": ds.id, "records": n}, actor=actor)); db.commit()
     return {"added": n}

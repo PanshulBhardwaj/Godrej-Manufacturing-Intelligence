@@ -19,7 +19,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import (CalendarDay, Changeover, CustomerOrder, LabourNeed, LineProduct, LineStop, Material, MaterialIncoming, MaterialLot, MaterialPolicy, MaterialReservation, Plant, ProductionLine,
@@ -114,9 +114,10 @@ def load(db: Session, dataset_id: int, exclude_order: int | None = None) -> Reso
     row = db.get(Setting, "changeover_default")
     R.change_default = (row.value or {}).get("minutes") if row else None
     if R.lines:
-        q = (select(ScheduleSlot).join(CustomerOrder, CustomerOrder.id == ScheduleSlot.order_id)
+        S = ScheduleSlot          # plain rows: there can be thousands, and nobody changes them here
+        q = (select(S.id, S.order_id, S.line_id, S.product_id, S.shift_id, S.starts_at, S.ends_at, S.kind, S.units).join(CustomerOrder, CustomerOrder.id == ScheduleSlot.order_id)
              .where(CustomerOrder.dataset_id == dataset_id, or_(CustomerOrder.status == "approved", and_(CustomerOrder.status == "completed", ScheduleSlot.ends_at <= R.now)), ScheduleSlot.ends_at > R.now - timedelta(days=60)))
-        for x in db.scalars(q.where(ScheduleSlot.order_id != exclude_order) if exclude_order else q):
+        for x in db.execute(q.where(ScheduleSlot.order_id != exclude_order) if exclude_order else q):
             R.slots[x.line_id].append(x)
         for l in R.slots.values():
             l.sort(key=lambda s: s.starts_at)
@@ -142,10 +143,11 @@ def load(db: Session, dataset_id: int, exclude_order: int | None = None) -> Reso
                 R.lots[k].append((date.max, max(x.due_on, R.now.date()) + timedelta(days=1), x.quantity, True))
             else:
                 R.waiting[k] += x.quantity
-        q = select(MaterialReservation).join(CustomerOrder, CustomerOrder.id == MaterialReservation.order_id).where(CustomerOrder.dataset_id == dataset_id, CustomerOrder.status.in_(("approved", "completed")))
-        for x in db.scalars(q.where(MaterialReservation.order_id != exclude_order) if exclude_order else q):
-            if x.needed_on >= R.counted.get((x.plant_id, x.material_id), date.min):      # used before the last count: the count shows it
-                R.reserved[(x.plant_id, x.material_id)].append((x.needed_on, x.quantity))
+        q = select(MaterialReservation.plant_id, MaterialReservation.material_id, MaterialReservation.needed_on, MaterialReservation.quantity).join(CustomerOrder, CustomerOrder.id == MaterialReservation.order_id).where(CustomerOrder.dataset_id == dataset_id, CustomerOrder.status.in_(("approved", "completed")))
+        last = select(MaterialLot.plant_id, MaterialLot.material_id, func.max(MaterialLot.counted_on).label("day")).where(MaterialLot.dataset_id == dataset_id, MaterialLot.active.is_(True)).group_by(MaterialLot.plant_id, MaterialLot.material_id).subquery()
+        q = q.outerjoin(last, and_(last.c.plant_id == MaterialReservation.plant_id, last.c.material_id == MaterialReservation.material_id)).where(or_(last.c.day.is_(None), MaterialReservation.needed_on >= last.c.day))      # used before the last count: the count shows it
+        for x in db.execute(q.where(MaterialReservation.order_id != exclude_order) if exclude_order else q):
+            R.reserved[(x.plant_id, x.material_id)].append((x.needed_on, x.quantity))
         for x in live(MaterialPolicy):
             R.safety[(x.plant_id, x.material_id)] = x.safety_stock
     return R
@@ -154,13 +156,11 @@ def load(db: Session, dataset_id: int, exclude_order: int | None = None) -> Reso
 # ---------------- time ----------------
 def _closed_parts(R: Resources, plant: int, d: date) -> list[tuple] | None:
     """Hours of a day on which the plant is closed. None = the whole day."""
-    out = []
-    for c in R.days:
-        if c.kind == "closed" and (c.plant_id is None or c.plant_id == plant) and c.date_from <= d <= c.date_to:
-            if not (c.start and c.end):
-                return None
-            out.append(span(d, c.start, c.end))
-    return out
+    k = ("closed", plant, d)
+    if k not in R.seen:
+        on = [c for c in R.days if c.kind == "closed" and (c.plant_id is None or c.plant_id == plant) and c.date_from <= d <= c.date_to]
+        R.seen[k] = None if any(not (c.start and c.end) for c in on) else [span(d, c.start, c.end) for c in on]
+    return R.seen[k]
 
 
 def _opened(R: Resources, plant: int, d: date) -> bool:
@@ -268,6 +268,11 @@ def _normal_day(R, plant, sh) -> float:
 
 def workdays(R: Resources, plant: int, a: date, b: date) -> float:
     return sum(day_share(R, plant, a + timedelta(days=i)) for i in range((b - a).days + 1)) if b >= a else 0.0
+
+
+def own_days(R: Resources, plant: int) -> bool:
+    """Does the plant have a calendar of its own? If not, the company's Monday to Saturday applies."""
+    return bool(R.shifts.get(plant)) or any(x.plant_id in (None, plant) for x in R.days) or any(x[0] == plant for x in R.slow)
 
 
 def day_after(R: Resources, plant: int, start: date, days: float) -> date:
@@ -610,6 +615,13 @@ class PlantPlan:
         if self.batch > 1:
             n = math.floor(n / self.batch + 1e-6) * self.batch
         return max(0, math.floor(n * self.acc + 1e-6))
+
+    def usual_day(self) -> float:
+        """Units made on a working day of a normal week: nothing booked, no stops or closed days, enough material."""
+        a = self.R.now.date() + timedelta(days=7)
+        R = self.R.copy(slots=defaultdict(list), stops=defaultdict(list), days=[], slow=[], company_closed=frozenset())
+        days = workdays(R, self.plant, a, a + timedelta(days=6))
+        return PlantPlan(R, self.plant, self.product, a, self.acc, daily=self.daily)._made_by(a + timedelta(days=6), material=False) / days if days else 0.0
 
     def _made_by(self, d: date, people: bool = True, material: bool = True) -> float:
         """Units made by the end of a day. One pass over the weeks answers it for every day, because a day never depends on a later one."""

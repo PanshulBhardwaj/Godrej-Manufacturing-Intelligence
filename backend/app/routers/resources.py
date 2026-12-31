@@ -68,9 +68,9 @@ def add(k: str, b: dict, dataset_id: int | None = None, db: Session = Depends(ge
 
 
 @router.post("/setup/{k}/file", tags=["set-up"])
-async def file(k: str, dataset_id: int | None = None, save: bool = Form(False), file: UploadFile = File(...), db: Session = Depends(get_db), actor: str = AdminDep):
+def file(k: str, dataset_id: int | None = None, save: bool = Form(False), file: UploadFile = File(...), db: Session = Depends(get_db), actor: str = AdminDep):
     """save=false only checks. Both read the same file with the same rules."""
-    data, ds = await file.read(rs.MAX_BYTES + 1), _ds(db, k, dataset_id)
+    data, ds = file.file.read(rs.MAX_BYTES + 1), _ds(db, k, dataset_id)
     if save:
         return rs.import_file(db, k, file.filename or "", data, ds, actor)
     out = rs.check_file(db, k, file.filename or "", data, ds); out.pop("_rows")

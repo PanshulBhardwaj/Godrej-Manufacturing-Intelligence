@@ -76,6 +76,7 @@ Nothing. See `DEPLOY.md`.
 
 * **Independent audit of Plant Performance Monitoring:** 6 of 10 checks passed, 4 failed. All four were fixed, with one test each in `test_audit_fixes.py`.
 
+* **Audit verification (31 December 2026):** 728 backend tests pass on SQLite (Python 3.14) and PostgreSQL 16. Every finding has a test that failed first: `test_verified_findings.py`, `test_reaudit_findings.py`. The line, shift, people and material limits of the comparison and the split tool are in `test_line_limits.py`. All of it uses made-up data; no real order was compared with what a plant really did.
 * **Root cause release (28 December 2026):** 382 older and 37 new tests pass on SQLite (Python 3.14) and PostgreSQL 16. Migration 0007 was applied, undone and applied again. On a copy of the owner's database every existing row was unchanged (nine new tables, five new automations), and rankings, robustness, decisions and approvals were identical before and after. All pages were opened at three widths; the way from import to before/after comparison was clicked through on the desktop width only. The only changed older expectation: the number of automations, 15 to 20.
 
 * **Untidy data release (28 December 2026):** 419 older tests unchanged and 37 new ones pass on SQLite (Python 3.14) and PostgreSQL 16. 59 kinds of untidy production files and 24 of other kinds were loaded through the real import. On a copy of the owner's database the plant results are identical and the health scores differ by at most 0.03 points. See `MESSY_DATA.md`.

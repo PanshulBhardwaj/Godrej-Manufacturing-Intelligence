@@ -110,12 +110,13 @@ def save(db: Session, domain: str, reason_id: int | None, label: str | None, wor
         while any(r.key == key for r in rows):
             key, n = f"{base}_{n}", n + 1
         c = ReasonCode(domain=domain, key=key, label=label, words=words or [], flags=flags or [], sort=max([r.sort for r in rows], default=0) + 10)
-        db.add(c)
+        db.add(c); old = None
     else:
+        old = {k: getattr(c, k) for k in ("label", "words", "flags", "active")}
         c.label = label or c.label
         c.words = c.words if words is None else words
         c.flags = c.flags if flags is None else sorted(set(flags))
         c.active = c.active if active is None else active
     db.flush()
-    db.add(AuditLog(action="reason_changed", actor=actor, detail={"domain": domain, "id": c.id, "label": c.label, "active": c.active})); db.commit()
+    db.add(AuditLog(action="reason_changed", actor=actor, detail={"domain": domain, "id": c.id, "label": c.label, "active": c.active, "before": old, "after": {k: getattr(c, k) for k in ("label", "words", "flags", "active")}})); db.commit()
     return view(db)

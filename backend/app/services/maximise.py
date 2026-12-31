@@ -131,8 +131,14 @@ def run(db: Session, f: an.Filters, *, growth: float = 0.0, service: float = 1.0
                 z = _value(t, x, k, least, known)
                 if z["unmet"] <= plans[1]["unmet"] + 1:
                     curve.append({"cut": 1 - c, "co2_kg": z["co2_kg"], "contribution": z["contribution"], "cost_per_tonne": (plans[1]["contribution"] - z["contribution"]) / ((plans[1]["co2_kg"] - z["co2_kg"]) / 1000) if plans[1]["co2_kg"] - z["co2_kg"] > 1 else None})
+    split = chosen
+    if any(abs(sold[p] - v) > 1 for p, v in t.groupby("product_id").good.sum().items()):             # what the same plan rule earns at today's volume
+        same = t.groupby("product_id").good.sum().to_dict()
+        x = _solve(t, wide, same, {p: v * service for p, v in same.items()}, share=share, closed=closed, carbon=cp if chosen["key"] == "green" else 0.0)
+        split = None if x is None else _value(t, x, k, {p: 0 for p in same}, known)
     today, cheap = plans[0], next((p for p in plans if p["key"] == "cheapest"), None)
     gain = chosen["contribution"] - today["contribution"]
+    gain_split = None if split is None else split["contribution"] - today["contribution"]
     why = []
     move = sorted((r for r in chosen["rows"] if abs(r["change"]) > 0.005 * chosen["units"]), key=lambda r: -abs(r["change"]))[:4]
     why += [f"{r['plant']} makes {abs(r['change']):,.0f} {'more' if r['change'] > 0 else 'fewer'} units of {r['product']}; it earns ₹{r['earns']:.2f} on each." for r in move] or ["The current split is already close to the best one."]
@@ -147,7 +153,7 @@ def run(db: Session, f: an.Filters, *, growth: float = 0.0, service: float = 1.0
             p["what"] = "Gives the same result as the most profitable plan with these settings."
     xs = {p["key"]: p.pop("_x", None) for p in plans}
     ck = _check(t, xs[chosen["key"]], wide, most, chosen, k)
-    return an._clean({"kind": "maximise", "dataset": an.dataset_summary(db, ds), "months": months, "gain": gain, "gain_pct": gain / today["contribution"] if today["contribution"] > 0 else None, "plans": plans, "curve": curve, "why": why, "risks": risks, "checks": ck, "mode": m, "notes": notes,
+    return an._clean({"kind": "maximise", "dataset": an.dataset_summary(db, ds), "months": months, "gain": gain, "gain_split": gain_split, "gain_volume": None if gain_split is None else gain - gain_split, "gain_pct": gain / today["contribution"] if today["contribution"] > 0 else None, "plans": plans, "curve": curve, "why": why, "risks": risks, "checks": ck, "mode": m, "notes": notes,
                       "settings": {"growth": growth, "service": service, "share": share, "closed": closed, "use_forecast": use_forecast, "min_on_time": min_on_time},
                       "assumptions": [f"Demand is {basis}" + (f", and customers would take up to {growth:.0%} more at today's price" if growth else "") + ".", "Cost per unit stays the same when a plant's volume changes. Wages and other fixed costs do not move that neatly.", "Contribution is after making cost, rejects and freight, before overheads and tax. Raw materials are inside making cost.",
                                       "Only product and plant pairs with recorded costs are considered.", "It covers a whole period. Delivery dates of single orders are checked in Orders.", *([green.OUTSIDE] if known else [])]})

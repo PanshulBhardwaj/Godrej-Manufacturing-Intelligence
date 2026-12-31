@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -5,8 +7,15 @@ import pytest
 from app.services import quality as ql
 from app.services import robustness as rb
 from tests.conftest import SAMPLES
+from tests.small import freeze
 
 BASE = "Demo - Base scenario (Jan-Sep 2026)"
+
+
+@pytest.fixture(autouse=True)
+def september(monkeypatch):
+    """The orders in this file are for October 2026. The app refuses days that have passed, so the clock stands at 28 September."""
+    freeze(monkeypatch, datetime(2026, 9, 28, 9, 0))
 DISRUPT = "Demo - Malanpur disruption scenario (Jan-Sep 2026)"
 
 

@@ -40,9 +40,9 @@ def judge(today: date, due: date | None, eta: date | None, status: str, start: d
     return out("soon" if due <= today + timedelta(days=SOON_DAYS) else "track", by)
 
 
-def clashes(db: Session, ds_id: int, scope: tuple | None = None) -> list[dict]:
+def clashes(db: Session, ds_id: int, scope: tuple | None = None, R=None) -> list[dict]:
     """Approved work that no longer fits what is on file today. Without a set-up of lines there is nothing to compare with."""
-    return [x for x in timetable.conflicts(db, ds_id, scope)["conflicts"] if x["kind"] != "late"]
+    return [x for x in timetable.conflicts(db, ds_id, scope, R)["conflicts"] if x["kind"] != "late"]
 
 
 def view(o: CustomerOrder, today: date, clash: dict[int, str]) -> dict:

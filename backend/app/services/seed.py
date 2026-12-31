@@ -261,7 +261,7 @@ def seed_demo(db: Session) -> list[int]:
     return ids
 
 
-def reset_demo(db: Session) -> list[int]:
+def reset_demo(db: Session, actor: str = "system") -> list[int]:
     """Regenerate demo records IN PLACE. Dataset ids survive, so saved results, orders and decisions stay linked,
     and uploaded datasets are never touched."""
     seed_master(db)
@@ -272,5 +272,6 @@ def reset_demo(db: Session) -> list[int]:
             db.execute(delete(ProductionRecord).where(ProductionRecord.dataset_id == ds.id))
             _insert_frame(db, generate_frame(db, scen), ds)
             ids.append(ds.id)
+    db.add(AuditLog(action="demo_reset", detail={"datasets": ids}, actor=actor))
     db.commit()
     return ids + seed_demo(db)

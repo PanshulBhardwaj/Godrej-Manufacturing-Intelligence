@@ -23,7 +23,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from ..models import CapacityLock, CustomerOrder, Decision, Destination, MaterialReservation, OrderAllocation, OrderApproval, Plant, PlantProduct, Product, ProductionRecord, ScheduleSlot, Setting, StockRecord
+from ..models import AuditLog, OrderInbox, CapacityLock, CustomerOrder, Decision, Destination, MaterialReservation, OrderAllocation, OrderApproval, Plant, PlantProduct, Product, ProductionRecord, ScheduleSlot, Setting, StockRecord
 from . import analytics as an
 from . import logistics as lg
 from . import access, bizcal, feasible, planner
@@ -163,9 +163,31 @@ def _shared_fit(p: dict, start: date, ready_by: date) -> int:
     return 0 if ok is None else max(0, math.floor(new.solution_value() * p["plant_eff"] + 1e-2))      # None: the bookings alone already do not fit
 
 
+def free_units(pid: int, prod: int, eff: float, g: float, rates: tuple, jobs: list, start: date, ready_by: date, wd=None, output: float = 1.0) -> dict:
+    """Good units of a product that a plant can still have ready by a day, after the approved orders of every product. Orders and the plant comparison both use this.
+    eff: good units a day on the product's own line; g: good units from one unit of the plant's daily limit; rates: from _plant_rates; jobs: the plant's bookings."""
+    limit_of, good_of, line_of = rates
+    limit, mine = limit_of.get(pid), [(e, u) for e, u, k in jobs if k == prod]
+    cap, booked = _free_capacity(eff, start, ready_by, mine, wd=wd)
+    plant_eff, pool, plant_busy = None, [], 0.0
+    if limit is not None:                              # the plant-wide limit, shared by all products, stated in good units of this product
+        plant_eff = max(limit * g * output, eff)       # recommend() already keeps this product within the limit
+        pool = [(e, u / good_of.get((pid, k), 1.0) / limit if limit else 0.0, k) for e, u, k in jobs]      # days of the whole plant
+        shares = {**line_of.get(pid, {}), prod: eff / plant_eff if plant_eff else 1.0}
+        if sum(min(1.0, shares.get(k, 1.0)) for k in {prod, *(k for *_, k in pool)}) <= 1:
+            pool = [x for x in pool if x[2] == prod]   # the lines together cannot fill the plant, so other products take nothing away
+        free, plant_busy = _free_capacity(1.0, start, ready_by, [(e, w) for e, w, _ in pool], whole=False, wd=wd)
+        cap = min(cap, math.floor(free * plant_eff + 1e-9))
+    p = {"eff": eff, "cap": cap, "booked": booked, "book": mine, "busy_days": booked / eff, "plant_eff": plant_eff, "pool": pool, "plant_busy": plant_busy, "other_products": sum(1 for *_, k in pool if k != prod),
+         "start": start, "line": eff / plant_eff if plant_eff else 1.0, "line_id": prod, "lines": line_of.get(pid, {}), "window_days": (wd or rc._wd)(start, ready_by), "wd": wd}
+    if cap and p["other_products"] and plant_eff:
+        p["cap"] = min(cap, _shared_fit(p, start, ready_by))
+    return p
+
+
 # ---------------- solver ----------------
 def _solve(P: list[dict], qty: int, upt: int, setup: float, min_batch: int, objective: str, use_freight: bool = True):
-    P = [p for p in P if p["cap"] > 0]
+    P = [p for p in P if p["cap"] > 0 and (objective != "quality" or p["rej"] is not None)]      # no figures on rejects does not mean no rejects
     if sum(p["cap"] for p in P) < qty:
         return None
 
@@ -190,7 +212,7 @@ def _solve(P: list[dict], qty: int, upt: int, setup: float, min_batch: int, obje
     else:
         def primary(s, x, y):
             if objective == "quality":
-                return s.Sum([(p["rej"] or 0) / (1 - (p["rej"] or 0)) * x[i] for i, p in enumerate(P)])      # x are good units, so this is the number of rejects
+                return s.Sum([p["rej"] / (1 - p["rej"]) * x[i] for i, p in enumerate(P)])      # x are good units, so this is the number of rejects
             t = s.NumVar(0, s.infinity(), "")
             for i, p in enumerate(P):          # production days + transit, only for plants that are used
                 s.Add(x[i] / p["eff"] + (p["busy_days"] + p["transit"]) * y[i] <= t)
@@ -202,14 +224,15 @@ def _solve(P: list[dict], qty: int, upt: int, setup: float, min_batch: int, obje
         proven = outcome(s)
         if proven is None:
             return None
-        best = e.solution_value()
+        best, first = e.solution_value(), [v.solution_value() for v in x]
         s, x, y, cost = build()                # lexicographic: cheapest plan among the best on the objective
         s.Add(primary(s, x, y) <= best * (1 + 1e-6) + 1e-6)
         s.Minimize(cost)
     ok = outcome(s)
-    if ok is None:
+    if ok is None and objective == "landed":
         return None
-    return Plan({p["plant_id"]: int(round(v.solution_value())) for p, v in zip(P, x) if v.solution_value() > 0.5}, proven=ok and proven, cost=s.Objective().Value())
+    units = first if ok is None else [v.solution_value() for v in x]      # only the tie-break by cost failed; the plan itself stands
+    return Plan({p["plant_id"]: int(round(v)) for p, v in zip(P, units) if v > 0.5}, proven=bool(ok) and proven, cost=None if ok is None else s.Objective().Value())
 
 
 def _with_extras(P: dict[int, dict], start: date, solve):
@@ -392,7 +415,7 @@ def allocate(db: Session, req: dict, exclude_order: int | None = None, sim=None)
     lanes = lg.lanes_to(db, dest)
     R = sim.R if sim else planner.load(db, ds.id, exclude_order)
     book = {k: [x for x in v if x[0] >= start] for k, v in sim.book.items()} if sim else committed_units(db, ds.id, start, exclude_order, R.now if R.lines else None)
-    limit_of, good_of, line_of = _plant_rates(db, ds.id, date.fromisoformat(str(base["request"]["history_from"])), date.fromisoformat(str(base["request"]["history_to"])), complete)
+    rates = _plant_rates(db, ds.id, date.fromisoformat(str(base["request"]["history_from"])), date.fromisoformat(str(base["request"]["history_to"])), complete)
     excluded, P = [{k: e[k] for k in ("plant_id", "plant", "stage", "reasons")} for e in base["excluded"]], {}
     for r in base["ranking"]:
         pid, why = r["plant_id"], None
@@ -407,6 +430,8 @@ def allocate(db: Session, req: dict, exclude_order: int | None = None, sim=None)
             why = "No manufacturing cost history for this product, so it cannot be priced."
         elif not r["effective_daily_output"]:
             why = "Capacity cannot be determined."
+        elif objective == "quality" and r["rejection_rate"] is None:
+            why = "No rejection data for this product, so its quality cannot be compared."
         if why:
             excluded.append({"plant_id": pid, "plant": r["plant"], "stage": "data", "reasons": [why]})
             continue
@@ -427,34 +452,21 @@ def allocate(db: Session, req: dict, exclude_order: int | None = None, sim=None)
         if pp and pp.lines_only_elsewhere:
             excluded.append({"plant_id": pid, "plant": r["plant"], "stage": "lines", "reasons": [f"No production line here is set up for {prod.name}."]})
             continue
-        own_days = bool(R.shifts.get(pid)) or any(x.plant_id in (None, pid) for x in R.days) or any(x[0] == pid for x in R.slow)
+        own_days = planner.own_days(R, pid)
         work = (lambda a, b, pid=pid: planner.workdays(R, pid, a, b)) if own_days else rc._wd
         wd = work(start, last_ready)
-        mine, everyone = [(e, u) for e, u, pr_ in book.get(pid, []) if pr_ == prod.id], book.get(pid, [])
-        cap, booked = _free_capacity(eff, start, last_ready, mine, wd=work)
-        plant_eff, pool, plant_busy = None, [], 0.0
-        if limit_of.get(pid) is not None:              # the plant-wide limit, shared by all products, stated in good units of this product
-            g = (r["machine_availability"] if r["machine_availability"] is not None else 1.0) * acc
-            plant_eff = max(limit_of[pid] * g * (sim.output.get(pid, 1.0) if sim else 1.0), eff)    # recommend() already keeps this product within the limit
-            pool = [(e, u / good_of.get((pid, pr_), 1.0) / limit_of[pid] if limit_of[pid] else 0.0, pr_) for e, u, pr_ in everyone]      # days of the whole plant
-            shares = {**line_of.get(pid, {}), prod.id: eff / plant_eff if plant_eff else 1.0}
-            if sum(min(1.0, shares.get(k, 1.0)) for k in {prod.id, *(k for *_, k in pool)}) <= 1:
-                pool = [x for x in pool if x[2] == prod.id]            # the lines together cannot fill the plant, so other products take nothing away
-            free, taken = _free_capacity(1.0, start, last_ready, [(e, w) for e, w, _ in pool], whole=False, wd=work)
-            cap, plant_busy = min(cap, math.floor(free * plant_eff + 1e-9)), taken
+        room = free_units(pid, prod.id, eff, (r["machine_availability"] if r["machine_availability"] is not None else 1.0) * acc, rates, book.get(pid, []), start, last_ready, work, sim.output.get(pid, 1.0) if sim else 1.0)
         P[pid] = {"plant_id": pid, "plant": r["plant"], "unit_cost": r["est_unit_cost"], "good_cost": r["est_unit_cost"] / acc, "rej": rej,
-                  "eff": eff, "cap": cap, "booked": booked, "book": mine, "busy_days": booked / eff, "plant_eff": plant_eff, "pool": pool, "plant_busy": plant_busy, "other_products": sum(1 for *_, k in pool if k != prod.id), "start": start, "line": eff / plant_eff if plant_eff else 1.0, "line_id": prod.id, "lines": line_of.get(pid, {}), "lane": lane, "transit": lane["transit_days"],
+                  **room, "lane": lane, "transit": lane["transit_days"],
                   "truck_cost": float(lane["freight_per_truck"] + lane["loading_per_truck"]), "window_days": wd, "hist": r,
                   "wd": work, "R": R, "pp": pp if pp and (pp.active or pp.recipe_error) else None, "exact": own_days or bool(pp and pp.active), "last_ready": last_ready}
-        if cap and P[pid]["other_products"] and plant_eff:
-            P[pid]["cap"] = min(cap, _shared_fit(P[pid], start, last_ready))
         if P[pid]["pp"] and not pp.active:
             P[pid]["pp"] = None if not pp.recipe_error else pp
         if P[pid]["cap"] and pp and pp.active:
             P[pid]["cap"] = min(P[pid]["cap"], pp.most(last_ready))
             if pp.detailed and P[pid]["cap"]:
                 P[pid]["extra"] = pp.finish(1, last_ready).change_cost                 # the least a changeover can cost here; the exact cost is added below
-                P[pid]["unscheduled"] = any(pr_ for e, _, pr_ in everyone) and _without_times(db, ds.id, pid, start, exclude_order) if not sim else False
+                P[pid]["unscheduled"] = bool(book.get(pid)) and _without_times(db, ds.id, pid, start, exclude_order) if not sim else False
     plist = list(P.values())
     out = {"dataset": base["dataset"], "product": {"id": prod.id, "name": prod.name}, "destination": {"id": dest.id, "name": dest.name},
            "request": {"quantity": qty, "start_date": start, "due_date": due, "priority": priority, "safety_days": safety, "objective": objective,
@@ -664,6 +676,9 @@ def _explain(out, P, plan, comps, dest, limit):
             risks.append(f"{r['plant']} completed {ot * 100:.0f}% of past orders on time.")
         if r["truck_fill"] < 0.7:
             risks.append(f"Trucks from {r['plant']} would be {r['truck_fill'] * 100:.0f}% full on average; a larger or combined shipment lowers freight per unit.")
+    trial = [r["plant"] for r in rows if P[r["plant_id"]]["hist"]["approval_status"] == "Trial"]
+    if trial:
+        risks.insert(0, f"{' and '.join(trial)} may make this product only on trial. Confirm the trial approval before you commit the order.")
     if plan["contribution"] is not None and plan["contribution"] < 0:
         risks.insert(0, "This order loses money at the selling price on file.")
     return why, risks
@@ -682,6 +697,10 @@ def _confidence(P, q, econ, complete, ds, age, proven=True):
             issues.append(f"Freight from {P[k]['plant']} is {'a public market price' if P[k]['lane']['data_class'] == 'public' else 'estimated'}, not a contracted rate.")
         if P[k]["rej"] is None:
             issues.append(f"{P[k]['plant']} has no rejection data; its quality loss is not included.")
+        if P[k]["hist"]["approval_status"] == "Trial":
+            issues.append(f"{P[k]['plant']} makes this product only on trial.")
+    if econ["price"] is not None and econ["data_class"] == "simulated":
+        issues.append("The selling price is a demo figure that nobody in the company has entered, so the contribution is not real.")
     if not complete:
         issues.append("Free capacity is estimated because the order book is not marked complete.")
     if ds["data_type"] == "simulated":
@@ -747,7 +766,7 @@ def reserve(db: Session, dataset_id: int) -> None:
                 db.execute(turn)
     except OperationalError as e:
         db.rollback()
-        raise ApiError(503, "busy", "Another approval is still being worked on. Nothing was changed. Try again in a moment.") from e
+        raise ApiError(503, "busy", "Another approval or import is still being worked on. Nothing was changed. Try again in a moment.") from e
 
 
 OPEN = ("proposed", "needs_analysis")
@@ -773,7 +792,8 @@ def save_order(db: Session, req: dict, result: dict, note: str | None = None, se
             raise ApiError(409, "duplicate_proposal", f"The same order is already waiting for approval (order {twins[0]['id']}): same product, city, quantity and date. Open it, or confirm that this is a separate order.", {"existing": twins})
     o = CustomerOrder(dataset_id=result["dataset"]["id"], product_id=result["product"]["id"], destination_id=result["destination"]["id"], quantity=rq["quantity"], start_date=date.fromisoformat(rq["start_date"]), due_date=due,
                       priority=rq["priority"], status="proposed", note=note, request={**clean(req), "made_by": actor}, result=result)
-    db.add(o)
+    db.add(o); db.flush()
+    db.add(AuditLog(action="order_created", detail={"id": o.id, "dataset_id": o.dataset_id, "after": {"status": o.status, "product_id": o.product_id, "destination_id": o.destination_id, "quantity": o.quantity, "due_date": o.due_date}}, actor=actor))
     db.commit()
     return o
 
@@ -793,7 +813,7 @@ def approve_order(db: Session, order: CustomerOrder, actor: str, seen: str | Non
             raise ApiError(409, "already_approved", "This order is already approved. Its capacity is reserved once, and nothing was booked again.", {"by": done.actor, "at": done.approved_at.isoformat()})
         if done or order.status != "proposed":
             raise ApiError(409, "already_approved" if order.status == "approved" else "not_proposed", f"This order is already {order.status.replace('_', ' ')}. Nothing was changed.")
-        access.second_person(db, (order.request or {}).get("made_by"), actor)
+        access.second_person(db, (order.request or {}).get("made_by") or db.scalar(select(OrderInbox.created_by).where(OrderInbox.order_id == oid)), actor)
         today, old = bizcal.today(), order.result
         if order.due_date and order.due_date < today:
             raise ApiError(409, "due_date_passed", f"The delivery date, {say_day(order.due_date)}, has passed. This plan can no longer be approved. Reject it and make a new one with a new date.")
@@ -809,6 +829,7 @@ def approve_order(db: Session, order: CustomerOrder, actor: str, seen: str | Non
         if material:
             order.result = {**fresh, "changes": changes, "before": {"plan": old["plan"], "start_date": old["request"]["start_date"], "delivery_date": old["plan"]["delivery_date"], "landed": old["plan"]["landed"]}}
             order.start_date = r["start_date"]
+            db.add(AuditLog(action="order_replanned", detail={"id": oid, "before": {"plan_key": old.get("plan_key"), "landed": old["plan"]["landed"]}, "after": {"plan_key": fresh["plan_key"], "landed": fresh["plan"]["landed"]}}, actor=actor))
             db.commit()
             raise ApiError(409, "plan_changed", "The plan has changed since you last looked, so nothing was approved. Compare the two and decide again.", {"changes": changes, "plan_key": fresh["plan_key"]})
         if seen and seen != fresh["plan_key"]:
@@ -817,6 +838,7 @@ def approve_order(db: Session, order: CustomerOrder, actor: str, seen: str | Non
             allowed(fresh["plan"]["landed"])
         db.add(OrderApproval(order_id=oid, actor=actor, plan_key=fresh["plan_key"]))
         order.status, order.start_date = "approved", r["start_date"]
+        db.add(AuditLog(action="order_approved", detail={"id": oid, "plan_key": fresh["plan_key"], "landed": fresh["plan"]["landed"], "split": {x["plant"]: x["units"] for x in fresh["plan"]["rows"]}, "before": {"status": "proposed"}, "after": {"status": "approved"}}, actor=actor))
         for x in fresh["plan"]["rows"]:
             db.add(OrderAllocation(order_id=oid, plant_id=x["plant_id"], units=x["units"], production_end=date.fromisoformat(x["ready_date"]), landed_cost=D(x["landed"])))
             for s in x.get("schedule") or ():                      # the times on the lines, and the material for each day

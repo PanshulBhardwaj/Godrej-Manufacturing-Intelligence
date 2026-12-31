@@ -16,7 +16,8 @@ from ortools.linear_solver import pywraplp
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Plant, ProductEconomics
+from ..models import ProductEconomics
+from . import logistics as lg
 from . import analytics as an
 from . import profit as pf
 from .analytics import ApiError
@@ -41,21 +42,20 @@ def _prepare(db: Session, f: an.Filters):
     allowed, notes, t = pf._allowed(db), [], t.reset_index(drop=True)
     t["price"] = t.product_id.map(price)
     t["fr"], t["fr_known"], t["km"] = 0.0, False, 0.0
+    lanes = lg.all_lanes(db)
     for pid, g in t.groupby("product_id"):
-        mix = pf._freight_mix(db, ds.id, int(pid))
+        mix = pf._freight_mix(db, ds.id, int(pid), lanes)
         if mix and all(p in mix for p in g.plant_id):
             t.loc[g.index, "fr"] = [mix[p] for p in g.plant_id]; t.loc[g.index, "fr_known"] = True
-            km = pf._truck_km(db, ds.id, int(pid)); t.loc[g.index, "km"] = [km[p] for p in g.plant_id]
+            km = pf._truck_km(db, ds.id, int(pid), lanes); t.loc[g.index, "km"] = [km[p] for p in g.plant_id]
         else:
             notes.append(f"{g['product'].iloc[0]}: freight is NOT included, because no approved orders show where it goes.")
     t["can_gain"] = [(int(a), int(b)) in allowed and not pf._fails_quality(db, int(b), r) and pd.notna(m) for a, b, r, m in zip(t.plant_id, t.product_id, t.rej, t.max_made)]
     t["locked"] = [(int(a), int(b)) not in allowed for a, b in zip(t.plant_id, t.product_id)]
     if t.max_made.isna().any():
         notes.append("Some capacity is missing. Those plants get no extra volume.")
-    ms = df[df.scheduled_hours.notna() & df.downtime_hours.notna()]
-    avail = {int(k): 1 - float(g.downtime_hours.sum()) / float(g.scheduled_hours.sum()) for k, g in ms.groupby("plant_id") if g.scheduled_hours.sum() > 0}
-    days = df.groupby("plant_id").date.nunique()
-    wide = {p.id: p.registered_capacity_units_per_day * int(days.get(p.id, 0)) * avail.get(p.id, 1.0) for p in db.scalars(select(Plant)) if p.registered_capacity_units_per_day and p.id in days.index}
+    made = t.groupby("plant_id").made.sum()
+    wide = {p: room + float(made.get(p, 0.0)) for p, room in pf.plant_room(db, f, df).items()}      # what these products make now, and the room the plant has left
     return t, ds, df, wide, notes
 
 
@@ -147,9 +147,9 @@ def growth(db: Session, f: an.Filters, months: int = 12) -> dict:
     """What extra sales would be worth if customers wanted them. Spare capacity is measured; demand is not known."""
     t, ds, df, wide, notes = _prepare(db, f)
     k = months * 365 / 12 / ((df.date.max() - df.date.min()).days + 1)
-    rows = []
+    rows, made = [], t.groupby("plant_id").made.sum()
     for pid, g in t.groupby("product_id"):
-        g = g[g.can_gain & ~g.locked].assign(all_in=lambda d: d.good_cost + d.fr, spare=lambda d: (d.max_made * (1 - d.rej.astype(float).fillna(0)) - d.good).clip(lower=0))
+        g = g[g.can_gain & ~g.locked].assign(max_made=lambda d: [min(x, y + max(0.0, wide[p] - made[p]) if p in wide else x) for x, y, p in zip(d.max_made, d.made, d.plant_id)]).assign(all_in=lambda d: d.good_cost + d.fr, spare=lambda d: (d.max_made * (1 - d.rej.astype(float).fillna(0)) - d.good).clip(lower=0))
         g = g[g.spare > 0].sort_values("all_in")
         total, name = float(t[t.product_id == pid].good.sum()), t[t.product_id == pid]["product"].iloc[0]
         if g.empty or pd.isna(g.price.iloc[0]):
@@ -162,7 +162,7 @@ def growth(db: Session, f: an.Filters, months: int = 12) -> dict:
     rows.sort(key=lambda r: -r["per_unit"])
     ok = [r["value_of_1pct"] for r in rows if r["value_of_1pct"] is not None]
     return an._clean({"dataset": an.dataset_summary(db, ds), "months": months, "rows": rows, "value_of_1pct_all": sum(ok) if ok and len(ok) == t.product_id.nunique() else None, "notes": notes,
-                      "assumptions": ["Spare capacity is measured per product. Products share plants, so the spare units cannot all be used at once.", "Customer demand is not in the data. These figures only apply if the extra units can be sold at today's price."]})
+                      "assumptions": ["Spare capacity is measured per product, within what the whole plant has left. Products share plants, so the spare units cannot all be used at once.", "Customer demand is not in the data. These figures only apply if the extra units can be sold at today's price."]})
 
 
 def freight(db: Session, f: an.Filters, months: int = 12) -> dict:

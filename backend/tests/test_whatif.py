@@ -1,6 +1,16 @@
+from datetime import datetime
+
 import pytest
 
+from tests.small import freeze
+
 BASE = "Demo - Base scenario (Jan-Sep 2026)"
+
+
+@pytest.fixture(autouse=True)
+def september(monkeypatch):
+    """The orders in this file are for October 2026. The app refuses days that have passed, so the clock stands at 28 September."""
+    freeze(monkeypatch, datetime(2026, 9, 28, 9, 0))
 
 
 def ids(client):

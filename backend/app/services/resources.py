@@ -10,6 +10,7 @@ import csv
 import io
 import math
 import re
+import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -549,6 +550,10 @@ def _table(name: str, data: bytes) -> tuple[list[str], list[list]]:
         raise ApiError(413, "too_large", "The file is larger than 5 MB.")
     if name.lower().endswith(".xlsx"):
         from openpyxl import load_workbook
+
+        from .ingestion import safe_zip
+        if zipfile.is_zipfile(io.BytesIO(data)):          # anything else is answered as unreadable below
+            safe_zip(data)
         try:
             ws = load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
             t = [list(r) for r in ws.iter_rows(values_only=True, max_row=MAX_ROWS + 2)]

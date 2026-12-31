@@ -94,8 +94,9 @@ class ManpowerSetup(BaseModel):
 
 @router.put("/manpower/setup", tags=["manpower"])
 def put_manpower_setup(b: ManpowerSetup, db: Session = Depends(get_db), actor: str = AdminDep):
-    out = manpower.set_setup(db, b.model_dump(exclude_none=True))
-    db.add(AuditLog(action="manpower_setup", detail=b.model_dump(exclude_none=True), actor=actor)); db.commit()
+    old, new = manpower.setup(db), b.model_dump(exclude_none=True)
+    out = manpower.set_setup(db, new)
+    db.add(AuditLog(action="manpower_setup", detail={**new, "before": old, "after": out}, actor=actor)); db.commit()
     return out
 
 
@@ -108,8 +109,9 @@ def sustainability(request: Request, dataset_id: int | None = None, db: Session 
 
 @router.put("/sustainability/factors", tags=["sustainability"])
 def put_factors(b: dict[str, dict], db: Session = Depends(get_db), actor: str = AdminDep):
-    out = green.set_factors(db, b)
-    db.add(AuditLog(action="emission_factors", detail=b, actor=actor)); db.commit()
+    say = lambda: {k: {"value": x["value"], "source": x["source"]} for k, x in green.factors(db).items() if k in b}
+    old, out = say(), green.set_factors(db, b)
+    db.add(AuditLog(action="emission_factors", detail={**b, "before": old, "after": say()}, actor=actor)); db.commit()
     return out
 
 
@@ -120,8 +122,8 @@ class ModeIn(BaseModel):
 
 @router.put("/sustainability/mode", tags=["sustainability"])
 def put_mode(b: ModeIn, db: Session = Depends(get_db), actor: str = AdminDep):
-    out = green.set_mode(db, b.mode, b.carbon_price)
-    db.add(AuditLog(action="decision_mode", detail=out, actor=actor)); db.commit()
+    old, out = green.mode(db), green.set_mode(db, b.mode, b.carbon_price)
+    db.add(AuditLog(action="decision_mode", detail={**out, "before": old, "after": out}, actor=actor)); db.commit()
     return out
 
 

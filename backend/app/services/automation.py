@@ -331,7 +331,9 @@ class Engine:
             log.warning("Automation run %s was interrupted; %s", r.id, "continuing it" if again else "giving up")
 
     def _events(self, db):
-        for ev in db.scalars(select(AutomationEvent).where(AutomationEvent.processed_at.is_(None)).order_by(AutomationEvent.id).limit(500)):
+        paused = {t for wf in workflows().values() if not wf.manual and (a := db.get(Automation, wf.key)) and not (a.enabled and a.on_events) for t in wf.events}
+        some = lambda *w: list(db.scalars(select(AutomationEvent).where(AutomationEvent.processed_at.is_(None), *w).order_by(AutomationEvent.id).limit(500)))
+        for ev in some(AutomationEvent.type.not_in(paused)) + some(AutomationEvent.type.in_(paused)):          # those that have to wait never hold up the others
             keep = False
             for wf in workflows().values():
                 a = db.get(Automation, wf.key)
@@ -376,7 +378,10 @@ class Engine:
         with SessionLocal() as db:
             busy = aliased(AutomationRun)
             for rid in db.scalars(select(AutomationRun.id).where(AutomationRun.status == "queued", ~exists().where(busy.automation == AutomationRun.automation, busy.status == "running")).order_by(AutomationRun.id).limit(5)).all():
-                got = db.execute(update(AutomationRun).where(AutomationRun.id == rid, AutomationRun.status == "queued").values(status="running", worker=self.id, heartbeat_at=now, started_at=now_utc())).rowcount
+                # take the automation first, so that two servers decide one after the other; then look again whether it is running
+                db.execute(update(Automation).where(Automation.key == select(AutomationRun.automation).where(AutomationRun.id == rid).scalar_subquery()).values(enabled=Automation.enabled).execution_options(synchronize_session=False))
+                free = ~select(busy.id).where(busy.automation == select(AutomationRun.automation).where(AutomationRun.id == rid).scalar_subquery(), busy.status == "running").exists()
+                got = db.execute(update(AutomationRun).where(AutomationRun.id == rid, AutomationRun.status == "queued", free).execution_options(synchronize_session=False).values(status="running", worker=self.id, heartbeat_at=now, started_at=now_utc())).rowcount
                 db.commit()
                 if got == 1:
                     return rid
@@ -446,7 +451,7 @@ class Engine:
             cause = next((x for x in bad if x.status == "failed"), bad[0] if bad else None)
             r.headline = (report or {}).get("headline")
             r.error = f"{cause.label}: {cause.error}" if cause else (f"{soft[0].label}: {soft[0].error}" if soft else None)
-            db.add(AuditLog(action="automation_finished", detail={"automation": wf.key, "run_id": rid, "status": r.status, "trigger": r.trigger}, actor=r.created_by))
+            db.add(AuditLog(action="automation_finished", detail={"automation": wf.key, "run_id": rid, "status": r.status, "outcome": "success" if r.status == "succeeded" else r.status, "trigger": r.trigger}, actor=r.created_by or "system"))
             db.commit()
         log.info("Automation %s run %s: %s", wf.key, rid, "failed" if bad else "finished")
 

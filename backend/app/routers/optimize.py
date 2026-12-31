@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import OptimizationResult
 from ..services import optimize as op
+from ..services import recommend as rc
 from ..services import reports as rp
 from ..services.analytics import ApiError
 from .common import AdminDep
@@ -46,6 +47,7 @@ class OutageScenarioIn(OptimizeIn):
 @router.post("/scenarios/outage")
 def outage(b: OutageScenarioIn, db: Session = Depends(get_db), actor: str = AdminDep):
     from ..services import scenarios as sc
+    rc.not_past(db, b.start_date, b.deadline)
     data = b.model_dump()
     return sc.outage_scenario(db, data, actor)
 
@@ -73,6 +75,7 @@ def opt_config():
 
 @router.post("/optimizations")
 def run_optimization(b: OptimizeIn, db: Session = Depends(get_db), actor: str = AdminDep):
+    rc.not_past(db, b.start_date, b.deadline)
     return op.optimize(db, b.model_dump(), actor)
 
 

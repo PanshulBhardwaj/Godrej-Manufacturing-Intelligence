@@ -5,12 +5,17 @@ overheads, tax); a SAVING is a modelled cost reduction and is only 'realised' on
 """
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
+import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import CustomerOrder, Plant, PlantProduct, Product, ProductEconomics
 from . import analytics as an
+from . import frames, quick
 from . import logistics as lg
 from . import savings
 from .allocation import inr
@@ -22,26 +27,24 @@ MIN_GAP = 0.02
 
 def line_table(df: pd.DataFrame) -> pd.DataFrame:
     """One row per product x plant, using only rows where production and cost are both present."""
-    d = df[df.product_id.notna() & (df.produced_qty > 0) & df.total_cost.notna()].copy()
+    d = df[df.product_id.notna() & (df.produced_qty > 0) & df.total_cost.notna()]
     if d.empty:
         return pd.DataFrame()
-    d["_rej_known"] = d.rejected_qty.notna()
-    out = []
-    for (pid, plid), g in d.groupby(["product_id", "plant_id"]):
-        made = float(g.produced_qty.sum())
-        rk = g[g._rej_known]
-        rej = float(rk.rejected_qty.sum() / rk.produced_qty.sum()) if len(rk) and rk.produced_qty.sum() > 0 else None
+    v = {c: d[c].to_numpy(dtype=float) for c in ("produced_qty", "rejected_qty", "total_cost", "labor_cost", "energy_cost", "energy_kwh", "capacity_available", "scheduled_hours", "downtime_hours")}
+    day, name, plant, out = d.date.to_numpy(), d["product"].to_numpy(), d["plant"].to_numpy(), []
+    for (pid, plid), i in sorted(d.groupby(["product_id", "plant_id"]).indices.items()):
+        g = {c: x[i] for c, x in v.items()}
+        qty, ok = g["produced_qty"], {c: ~np.isnan(x) for c, x in g.items()}
+        made, cost = float(qty.sum()), float(g["total_cost"].sum())
 
-        def per(col):
-            k = g[g[col].notna()]
-            return float(k[col].sum() / k.produced_qty.sum()) if len(k) >= 0.8 * len(g) and k.produced_qty.sum() > 0 else None
-        cap = g[g.capacity_available.notna()]
-        ms = g[g.scheduled_hours.notna() & g.downtime_hours.notna()]
-        avail = float(1 - ms.downtime_hours.sum() / ms.scheduled_hours.sum()) if len(ms) and ms.scheduled_hours.sum() > 0 else 1.0
-        cost = float(g.total_cost.sum())
-        out.append(dict(product_id=int(pid), product=g["product"].iloc[0], plant_id=int(plid), plant=g["plant"].iloc[0], made=made, rej=rej,
+        def per(col, least=0.8):
+            k = ok[col]
+            return float(g[col][k].sum() / qty[k].sum()) if k.any() and k.sum() >= least * len(i) and qty[k].sum() > 0 else None
+        rej, ms = per("rejected_qty", 0), ok["scheduled_hours"] & ok["downtime_hours"]
+        avail = float(1 - g["downtime_hours"][ms].sum() / g["scheduled_hours"][ms].sum()) if ms.any() and g["scheduled_hours"][ms].sum() > 0 else 1.0
+        out.append(dict(product_id=int(pid), product=name[i[0]], plant_id=int(plid), plant=plant[i[0]], made=made, rej=rej,
                         good=made * (1 - (rej or 0)), cost=cost, unit=cost / made, labour=per("labor_cost"), energy=per("energy_cost"), kwh=per("energy_kwh"),
-                        max_made=float(cap.capacity_available.sum()) * avail if len(cap) == len(g) else None, days=int(g.date.nunique())))
+                        max_made=float(g["capacity_available"].sum()) * avail if ok["capacity_available"].all() else None, days=len(np.unique(day[i]))))
     t = pd.DataFrame(out)
     t["good_cost"] = t.cost / t.good
     return t
@@ -49,7 +52,8 @@ def line_table(df: pd.DataFrame) -> pd.DataFrame:
 
 def _load(db, f):
     full, ds = an.load_frame(db, f)
-    return line_table(an.slice_dates(full, f.date_from, f.date_to)), ds, an.slice_dates(full, f.date_from, f.date_to)
+    df = an.slice_dates(full, f.date_from, f.date_to)
+    return frames.keep(db, ds.id, f, "lines", lambda: line_table(df)).copy(), ds, df
 
 
 def summary(db: Session, f: an.Filters) -> dict:
@@ -73,8 +77,10 @@ def summary(db: Session, f: an.Filters) -> dict:
     prods = sorted((agg(g, product_id=int(i), product=g["product"].iloc[0], price=price.get(i)) for i, g in t.groupby("product_id")), key=lambda r: -(r["contribution"] if r["contribution"] is not None else -1e18))
     plants = sorted((agg(g, plant_id=int(i), plant=g["plant"].iloc[0]) for i, g in t.groupby("plant_id")), key=lambda r: -(r["contribution"] if r["contribution"] is not None else -1e18))
     m = t.copy()
+    demo = {e.product_id for e in db.scalars(select(ProductEconomics).where(ProductEconomics.data_class == "simulated")) if e.net_selling_price is not None}
     return an._clean({**base, "empty": False, "period": {"date_from": df.date.min(), "date_to": df.date.max()}, "total": agg(t), "products": prods, "plants": plants,
                       "matrix": m[["product", "plant", "good", "good_cost", "contribution"]].to_dict("records"),
+                      "demo_prices": sorted(t[t.product_id.isin(demo)]["product"].unique().tolist()),
                       "unpriced_products": sorted(t[t.revenue.isna()]["product"].unique().tolist()),
                       "notes": ["Contribution = net selling price x good units - manufacturing cost. Freight, overheads, tax and finance cost are not deducted.",
                                 "'Materials and other' is total cost less labour and energy; the dataset has no separate material cost.",
@@ -92,6 +98,21 @@ def _freight_mix(db: Session, ds_id: int, product_id: int, lanes: dict | None = 
     for did, q in mix:
         for pid, ln in lanes[did].items():
             out[pid] = out.get(pid, 0) + float(q) / tot * lg.full_truck_cost_per_unit(ln, upt)
+    return out
+
+
+def plant_room(db: Session, f: an.Filters, df: pd.DataFrame) -> dict[int, float]:
+    """Units each plant as a whole could still have made in the period: its registered daily limit after downtime, less everything it made.
+    Only for plants with a limit on file. Always counted over all products, also when the page shows one."""
+    if f.product_id or f.category_id:
+        full, _ = an.load_frame(db, replace(f, product_id=None, category_id=None))
+        df = an.slice_dates(full, f.date_from, f.date_to)
+    out, limit = {}, {p.id: p.registered_capacity_units_per_day for p in db.scalars(select(Plant)) if p.registered_capacity_units_per_day}
+    for pid, g in df.groupby("plant_id"):
+        if pid in limit:
+            h = g[g.scheduled_hours.notna() & g.downtime_hours.notna()]
+            avail = 1 - float(h.downtime_hours.sum()) / float(h.scheduled_hours.sum()) if h.scheduled_hours.sum() > 0 else 1.0
+            out[int(pid)] = max(0.0, limit[pid] * g.date.nunique() * avail - float(g.produced_qty.sum()))
     return out
 
 
@@ -120,11 +141,12 @@ def _fails_quality(db: Session, product_id: int, rej) -> bool:
     return lim is not None and rej is not None and pd.notna(rej) and (1 - rej) * 100 < lim
 
 
+@quick.shared
 def opportunities(db: Session, f: an.Filters) -> dict:
     t, ds, df = _load(db, f)
     if t.empty:
         return {"items": [], "message": "No costed production in this selection.", "missing": []}
-    ops, missing, allowed, lanes = [], [], _allowed(db), lg.all_lanes(db)
+    ops, missing, allowed, lanes, room = [], [], _allowed(db), lg.all_lanes(db), plant_room(db, f, df)
     period = f"{df.date.min().date()} to {df.date.max().date()}"
     conf = "medium" if ds.data_type == "actual" else "low"
     # 1. shift volume between plants. One linear product at a time, so filling the cheapest plant first is the exact optimum.
@@ -139,7 +161,7 @@ def opportunities(db: Session, f: an.Filters) -> dict:
         g = g.assign(fr=[(fr or {}).get(p, 0.0) for p in g.plant_id])
         if fr and any(p not in fr for p in g.plant_id):
             continue
-        g = g.assign(all_in=g.good_cost + g.fr, cap=[gd if _fails_quality(db, int(pid), r) else max(m * (1 - (r or 0)), gd) for m, r, gd in zip(g.max_made, g.rej, g.good)]).sort_values("all_in")
+        g = g.assign(all_in=g.good_cost + g.fr, cap=[gd if _fails_quality(db, int(pid), r) else max(min(m, mk + room.get(int(p), math.inf)) * (1 - (r or 0)), gd) for m, r, gd, mk, p in zip(g.max_made, g.rej, g.good, g.made, g.plant_id)]).sort_values("all_in")
         left, new = float(g.good.sum()), {}
         for r in g.itertuples():
             new[r.plant_id] = min(left, r.cap); left -= new[r.plant_id]
@@ -150,7 +172,7 @@ def opportunities(db: Session, f: an.Filters) -> dict:
             ops.append(dict(kind="shift_volume", title=f"Move {g['product'].iloc[0]} volume to lower-cost plants", problem=f"Some {g['product'].iloc[0]} is made where it costs more" + (" after freight." if fr else "."),
                             evidence=[f"{r.plant}: ₹{r.all_in:.2f} per good unit" + (f" including ₹{r.fr:.2f} freight" if fr else "") for r in g.itertuples()], action=f"{to}; {frm} units over the period.",
                             current_cost=cur, alternative_cost=alt, saving=cur - alt, calculation="Units x (cost per good unit" + (" + average freight)" if fr else ")") + ", current split less best split",
-                            feasibility="Within each plant's recorded capacity for this product after downtime. Plants below the minimum quality get no extra volume.", confidence=conf,
+                            feasibility="Within each plant's recorded capacity for this product after downtime, and within its total daily limit where one is on file. Plants below the minimum quality get no extra volume.", confidence=conf,
                             risk="Fills the cheapest plants close to capacity, which leaves less room for disruption.",
                             assumptions=["Unit cost stays the same as volume moves.", "Freight uses the destinations in the approved order book." if fr else "FREIGHT IS NOT INCLUDED: there are no approved orders to show where this product goes."]))
     # 2-4. close half the gap to the best plant making the same product
@@ -192,7 +214,7 @@ def shift_production(db: Session, f: an.Filters, from_id: int, to_id: int, share
     if not 0 < share <= 1 or from_id == to_id:
         raise ApiError(422, "bad_shift", "Choose two different plants and a share between 0 and 100%.")
     t, ds, df = _load(db, f)
-    allowed, rows, skipped = _allowed(db), [], []
+    allowed, rows, skipped, left = _allowed(db), [], [], plant_room(db, f, df).get(to_id)
     a = t[t.plant_id == from_id] if not t.empty else t
     if product_id and not a.empty:
         a = a[a.product_id == product_id]
@@ -204,7 +226,10 @@ def shift_production(db: Session, f: an.Filters, from_id: int, to_id: int, share
         if _fails_quality(db, int(r.product_id), b.rej):
             skipped.append(f"{r.product}: the receiving plant is below the minimum quality for it."); continue
         room = max(0.0, b.max_made * (1 - (b.rej or 0)) - b.good) if b.max_made is not None and pd.notna(b.max_made) else None
+        if left is not None:                       # the free room of the whole plant, used up product by product
+            room = min(math.inf if room is None else room, left * (1 - (b.rej or 0)))
         moved = want if room is None else min(want, room)
+        left = None if left is None else left - moved / (1 - (b.rej or 0))
         fr = _freight_mix(db, ds.id, int(r.product_id))
         fa, fb = ((fr or {}).get(from_id), (fr or {}).get(to_id))
         ok = fa is not None and fb is not None

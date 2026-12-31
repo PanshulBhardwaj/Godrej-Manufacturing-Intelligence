@@ -313,12 +313,14 @@ def other_units(std: pd.DataFrame, ok: pd.Series, label: dict, q: Asks) -> pd.Se
 
 def stuck(d: pd.DataFrame, least: int = 15) -> list[dict]:
     """The same figure for weeks: a dead meter or copied rows. d: date, plant, product (optional) and numbers."""
-    out = []
+    out, groups = [], None
     for f, lab in (("downtime_hours", "Downtime"), ("rejected_qty", "Rejected quantity"), ("total_cost", "Total cost"), ("produced_qty", "Production"), ("energy_kwh", "Energy use"), ("lead_time_days", "Lead time")):
         if f not in d or d[f].notna().sum() < 30:
             continue
+        if groups is None:
+            groups = list(d.sort_values("date").groupby([d.plant, d["product"].astype(object).where(d["product"].notna(), "") if "product" in d else pd.Series("", index=d.index)]))
         runs = {}
-        for (p, _), g in d.sort_values("date").groupby([d.plant, d["product"].astype(object).where(d["product"].notna(), "") if "product" in d else pd.Series("", index=d.index)]):
+        for (p, _), g in groups:
             v = g[f].dropna()
             if v.nunique() < 5:              # a column of round standard values is not a meter
                 if v.nunique() > 1 or len(v) < least or v.iloc[0] == 0:

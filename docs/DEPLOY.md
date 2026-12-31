@@ -25,7 +25,9 @@ docker compose --profile https up -d --build      # with a domain: set DOMAIN in
 ```
 A copy of the database is written to `./backups` every day and the last 7 are kept. Copy them to another machine as well.
 
-Restore: `docker compose exec -T db pg_restore -U godrej -d godrej_mi --clean --if-exists < backups/<file>.dump`
+Restore always into a new, empty database, never over the one in use:
+`docker compose exec db createdb -U godrej gmi_restored`, then `docker compose exec -T db pg_restore -U godrej --no-owner --exit-on-error -d gmi_restored < backups/<file>.dump`.
+Start the app against `gmi_restored`, look at it, and only then switch `DATABASE_URL`. Backups that are checked on restore, and a rehearsal: [BACKUP_RECOVERY_REPORT.md](BACKUP_RECOVERY_REPORT.md).
 
 ## What changes in a pilot or production (`ENVIRONMENT=pilot` or `ENVIRONMENT=production`)
 * Demo data is never created, whatever `AUTO_SEED_DEMO` says, and "Reset demo data" is refused. Simulated and real records cannot mix.

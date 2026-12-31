@@ -59,14 +59,15 @@ def save(db: Session, key: str, value: float | None, basis: str, plant_id: int |
         raise ApiError(422, "basis_required", "Say where this figure comes from, so others can judge it.")
     if plant_id and not db.get(Plant, plant_id):
         raise ApiError(404, "not_found", "That plant does not exist.")
+    was = db.scalar(select(CostAssumption).where(CostAssumption.key == key, CostAssumption.plant_id == plant_id if plant_id else CostAssumption.plant_id.is_(None)).order_by(CostAssumption.id.desc()).limit(1))
     a = CostAssumption(key=key, plant_id=plant_id, value=value, basis=basis.strip()[:300], actor=actor)
     db.add(a); db.flush()
-    db.add(AuditLog(action="cost_assumption", actor=actor, detail={"id": a.id, "key": key, "plant_id": plant_id, "value": value, "basis": a.basis})); db.commit()
+    db.add(AuditLog(action="cost_assumption", actor=actor, detail={"id": a.id, "key": key, "plant_id": plant_id, "value": value, "basis": a.basis, "before": was and {"value": was.value, "basis": was.basis}, "after": {"value": value, "basis": a.basis}})); db.commit()
     return view(db)
 
 
 def unit_table(db: Session, p: pd.DataFrame) -> pd.DataFrame:
-    """Per plant and product: units made in a running hour, cost of a unit, contribution of a unit."""
+    """Per plant and product: units made in a running hour, cost of a unit, contribution of a unit made (a rejected one earns nothing)."""
     price = {e.product_id: float(e.net_selling_price) for e in db.scalars(select(ProductEconomics)) if e.net_selling_price is not None}
     rows = []
     for (pl, pr), g in p[p.product_id.notna()].groupby(["plant_id", "product_id"]):
@@ -75,7 +76,7 @@ def unit_table(db: Session, p: pd.DataFrame) -> pd.DataFrame:
         run = float((h.scheduled_hours - h.downtime_hours).sum())
         q = g[g.rejected_qty.notna()]
         cost = float(c.total_cost.sum() / c.produced_qty.sum()) if len(c) else None
-        rows.append({"plant_id": int(pl), "product_id": int(pr), "product": g["product"].iloc[0], "rate": float(h.produced_qty.sum()) / run if run > 0 else None, "cost": cost, "margin": price[int(pr)] - cost if int(pr) in price and cost is not None else None, "down": float(h.downtime_hours.sum()), "rejected": float(q.rejected_qty.sum())})
+        rows.append({"plant_id": int(pl), "product_id": int(pr), "product": g["product"].iloc[0], "rate": float(h.produced_qty.sum()) / run if run > 0 else None, "cost": cost, "margin": price[int(pr)] * (1 - (float(q.rejected_qty.sum() / q.produced_qty.sum()) if q.produced_qty.sum() > 0 else 0)) - cost if int(pr) in price and cost is not None else None, "down": float(h.downtime_hours.sum()), "rejected": float(q.rejected_qty.sum())})
     return pd.DataFrame(rows, columns=["plant_id", "product_id", "product", "rate", "cost", "margin", "down", "rejected"])
 
 
@@ -186,9 +187,10 @@ def estimate(db: Session, f: rc.F, p: pd.DataFrame, es: dict, plant_id: int | No
         if not x or x["high"] is None:
             continue
         lo = hi = 0.0
+        mix = rc.mix(p, dom)
         for pid in ([plant_id] if plant_id else sorted(p.plant_id.dropna().unique())):
             g = p[p.plant_id == pid]
-            mine, other = rc.rate(g, dom)[2], rc.same_products(p, dom, int(pid))
+            mine, other = rc.rate(g, dom)[2], rc.same_products(mix, int(pid))
             if mine and other is not None and mine > other:
                 one = {"downtime": lambda: downtime(db, p, int(pid), None, ready), "quality": lambda: rejects(db, p, es["quality"], int(pid), None, ready), "delivery": lambda: late(db, p, int(pid), None, ready)}[dom]()
                 if one["high"] is not None:

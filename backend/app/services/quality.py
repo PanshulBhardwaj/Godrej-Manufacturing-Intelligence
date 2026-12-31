@@ -107,9 +107,10 @@ def quality_report(df: pd.DataFrame, today: date | None = None, intake: dict | N
     flagged = pd.Series(False, index=d.index)
     samples, per_metric = [], {}
     d["_prod"] = d["product"].fillna("(none)")
+    groups = list(d[["plant", "_prod", *metrics]].groupby(["plant", "_prod"]))
     for m, label in metrics.items():
         cnt = 0
-        for (plant, prod), g in d.groupby(["plant", "_prod"]):
+        for (plant, prod), g in groups:
             x = g[m].dropna()
             if len(x) < 15:
                 continue

@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
 
-from ..models import CustomerOrder, DatasetVersion, Decision, OrderInbox, ProductEconomics
+from ..models import AuditLog, AutomationRun, AutomationStep, CustomerOrder, DatasetVersion, Decision, OrderInbox, ProductEconomics
 from . import allocation as al
 from . import analytics as an
 from . import assistant as A
@@ -708,6 +708,12 @@ def alternatives(c: Ctx) -> dict:
     return {"rows": rows[:6], "later": None, "summary": f"{len(rows[:6])} other {'way' if len(rows[:6]) == 1 else 'ways'} to make it compared."}
 
 
+def still_wanted(c: Ctx, step: str) -> None:
+    """A step that took too long keeps working in the background. Before it changes or sends anything it looks whether the app has given up on it."""
+    if c.db.scalar(select(AutomationRun.status).where(AutomationRun.id == c.run_id)) not in ("running", None) or c.db.scalar(select(AutomationStep.status).where(AutomationStep.run_id == c.run_id, AutomationStep.key == step)) == "failed":
+        raise ApiError(409, "given_up", "This run was given up in the meantime, so nothing was sent.")
+
+
 def submit(c: Ctx) -> dict:
     """Save the checked recommendation as a proposal. Capacity is reserved only when a person approves it."""
     r, a = c.out["read"], c.out.get("allocate")
@@ -724,7 +730,9 @@ def submit(c: Ctx) -> dict:
         co = CustomerOrder(dataset_id=c.dataset_id, product_id=x["product_id"], destination_id=x["destination_id"], quantity=x["quantity"], start_date=date.fromisoformat(a["result"]["request"]["start_date"]), due_date=x["due_date"], priority=x["priority"],
                            status="proposed", note=note, request=al.clean(x), result=a["result"])
         c.db.add(co); c.db.flush()                       # one transaction: the inbox can never point to an order that was not saved, or save it twice
+        c.db.add(AuditLog(action="order_created", detail={"id": co.id, "inbox_id": o.id, "run_id": c.run_id, "dataset_id": co.dataset_id, "after": {"status": "proposed", "product_id": co.product_id, "destination_id": co.destination_id, "quantity": co.quantity, "due_date": co.due_date}}, actor=o.created_by))
         o.order_id, o.status, o.issues = co.id, "recommended", []
+    still_wanted(c, "submit")
     c.db.commit()
     return {"status": o.status, "order_id": o.order_id, "summary": {"recommended": f"Order {o.order_id} is waiting for approval. No capacity is reserved yet.", "needs_information": "Sent back for more information.", "cannot_fulfil": "Marked as not possible by the requested date."}[o.status]}
 

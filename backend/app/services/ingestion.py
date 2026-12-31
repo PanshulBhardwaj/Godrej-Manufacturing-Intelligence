@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..models import AuditLog, Dataset, Plant, Product, ProductionRecord, UploadBatch
@@ -444,9 +444,12 @@ def validate(db: Session, raw: pd.DataFrame, mapping: dict, create_missing: bool
     # percentage fields: detect fractions (0-1) vs percentages (0-100)
     for f, meta in FIELDS.items():
         if meta.get("pct") and f in std and std[f].notna().any():
-            if std[f].max() <= 1.0 and std[f].max() > 0:
+            top = float(std[f].max())
+            # hardly any plant has less than 1% of its material, but wasting less than 1% is usual: only a person can say which one it is
+            if 0 < top <= 1.0 and (f != "material_wastage_pct" or q.ask("scale:" + f, f, f"Every wastage value lies between 0 and 1 (the highest is {top:.4g}). Are they fractions or already per cent?",
+                                   f"They are fractions: {top:.4g} means {top * 100:.4g}%", f"They are per cent: {top:.4g} means {top:.4g}%", suggest="yes" if top <= 0.2 else "no", count=int(std[f].notna().sum()))):
                 std[f] = std[f] * 100
-                _issue(issues, None, f, "warning", "unit_converted", f"{meta['label']}: all values were between 0 and 1, so they were read as fractions and multiplied by 100.")
+                _issue(issues, None, f, "warning", "unit_converted", f"{meta['label']}: all values were between 0 and 1. They were read as fractions and multiplied by 100.")
             err(std[f] > 100, f, "pct_out_of_range", f"{meta['label']} cannot exceed 100%.", std[f])
 
     # cost: unit cost -> total cost
@@ -476,7 +479,8 @@ def validate(db: Session, raw: pd.DataFrame, mapping: dict, create_missing: bool
 
     # several rows with the same date, plant and product: copies, corrections, or shifts that belong together
     prod_key = pr if "product" in std else pd.Series("", index=std.index)
-    key = pd.Series(list(zip(std.date.dt.strftime("%Y-%m-%d").fillna(""), pn, prod_key)), index=std.index)
+    same = lambda ids, text: ids.astype(object).where(ids.notna(), text)          # a code and a name of one plant are one plant; new names are told apart by the text
+    key = pd.Series(list(zip(std.date.dt.strftime("%Y-%m-%d").fillna(""), same(std.plant_id, pn), same(std.product_id, prod_key))), index=std.index)
     dup, summed, merged = cl.same_day(std, raw, mapping, key, ~bad_row, q)
     err(dup, "date", "duplicate_in_file", "Another row of the same date, plant and product is used instead.")
     if summed is not None:
@@ -545,11 +549,42 @@ def public_validation(v: dict, max_issues: int = 300) -> dict:
 
 
 # ---------- import ----------
+def safe_zip(data: bytes):
+    """An .xlsx is a zip. Refuse one that would unpack to something enormous, or that carries macros."""
+    import io
+    import zipfile
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            inside = z.infolist()
+    except zipfile.BadZipFile:
+        raise ApiError(422, "corrupt_file", "This does not look like a valid .xlsx file.") from None
+    if sum(i.file_size for i in inside) > 400 * 1024 * 1024 or len(inside) > 5000:
+        raise ApiError(413, "file_too_large", "This workbook unpacks to more than 400 MB. Save only the sheet you need.")
+    if any(i.filename.lower().endswith("vbaproject.bin") for i in inside):
+        raise ApiError(415, "macros", "This workbook contains macros. Save it as a normal .xlsx file and upload it again.")
+
+
+def failed(db: Session, uid: int) -> None:
+    db.rollback()
+    up = db.get(UploadBatch, uid)
+    if up and up.status != "imported":
+        up.status = "failed"
+        db.commit()
+
+
 def import_upload(db: Session, up: UploadBatch, raw: pd.DataFrame, mapping: dict, *, dataset_name: str, source: str,
                   data_type: str, append_to: int | None, create_missing: bool, actor: str | None, answers: dict | None = None) -> dict:
+    """The caller adds what belongs to the import and commits, so that it is stored completely or not at all."""
     if data_type not in ("simulated", "actual"):
         raise ApiError(422, "bad_data_type", "data_type must be 'simulated' or 'actual'.")
+    uid, rows = up.id, lambda: tuple(db.execute(select(func.count(ProductionRecord.id), func.max(ProductionRecord.id)).where(ProductionRecord.dataset_id == append_to)).one())
+    seen = rows()
     v = validate(db, raw, mapping, create_missing, append_to, answers)
+    if append_to:                                # reading a large file takes long, so nobody waits for that. Then one import at a time, and a second look if the data changed meanwhile
+        from . import allocation as al
+        al.reserve(db, append_to)
+        if rows() != seen:
+            v = validate(db, raw, mapping, create_missing, append_to, answers)
     if v["open_questions"]:
         raise ApiError(409, "questions_open", "Answer the open questions first. They change what the figures mean.", [a["what"] for a in v["questions"] if a["id"] in v["open_questions"]])
     if not v["can_import"]:
@@ -613,14 +648,11 @@ def import_upload(db: Session, up: UploadBatch, raw: pd.DataFrame, mapping: dict
         up.mapping, up.validation_summary = mapping, {"counts": v["counts"], "issues_by_code": v["issues_by_code"], "intake": v["intake"], "notes": v["notes"][:40],
                                                              "answers": [{"question": a["what"], "answer": a[a["answer"] or "no"]} for a in v["questions"]]}
         db.add(AuditLog(action="dataset_import", actor=actor, detail={"upload_id": up.id, "dataset_id": ds.id, "file": up.file_name,
-                                                                        "imported": len(rows), "appended": bool(append_to)}))
-        db.commit()
+                                                                        "imported": len(rows), "appended": bool(append_to),
+                                                                        "new_plants": sorted(v["new_plants"])[:200] if create_missing else [], "new_products": sorted(v["new_products"])[:200] if create_missing else []}))
+        db.flush()
     except Exception:
-        db.rollback()
-        up2 = db.get(UploadBatch, up.id)
-        if up2 and up2.status != "imported":
-            up2.status = "failed"
-            db.commit()
+        failed(db, uid)
         raise
     return {"dataset_id": ds.id, "upload_id": up.id, "imported": len(rows), "skipped": up.skipped_count,
             "appended_to_existing": bool(append_to), "counts": v["counts"], "questions": v["questions"]}

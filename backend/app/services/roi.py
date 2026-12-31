@@ -61,7 +61,8 @@ def report(db: Session, dataset_id: int | None = None, people: bool = True) -> d
     ds = an.resolve_dataset(db, dataset_id)
     outs, checks = {o.decision_id: o for o in db.scalars(select(DecisionOutcome))}, {c.decision_id: c for c in db.scalars(select(SavingCheck))}
     items = []
-    for d in db.scalars(select(Decision).where(Decision.dataset_id == ds.id).order_by(Decision.id.desc())):
+    D = Decision
+    for d in db.execute(select(D.id, D.title, D.category, D.status, D.history, D.evidence, D.expected_saving, D.actual_saving, D.owner).where(Decision.dataset_id == ds.id).order_by(Decision.id.desc())):
         if d.category == "manpower" and not people:
             continue
         c = checks.get(d.id)

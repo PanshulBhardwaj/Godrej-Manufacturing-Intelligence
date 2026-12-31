@@ -150,18 +150,19 @@ def rate(d: pd.DataFrame, dom: str) -> tuple[float, float, float | None]:
     return t, n, t / n if n > 0 else None
 
 
-def same_products(d: pd.DataFrame, dom: str, plant_id: int) -> float | None:
+def mix(d: pd.DataFrame, dom: str) -> pd.DataFrame:
+    """Events and what they are counted against per plant and product, from rows that hold both. Everything about 'the same products elsewhere' is made of these sums."""
+    a, b = AGG[dom]
+    x = d[d[a].notna() & d[b].notna() & d.product_id.notna()]
+    return x.groupby(["plant_id", "product_id"], as_index=False).agg(**{"product": ("product", "first"), "rows": (a, "size"), a: (a, "sum"), b: (b, "sum")}).assign(events=lambda t: t[a], base=lambda t: t[b])
+
+
+def same_products(m: pd.DataFrame, plant_id: int) -> float | None:
     """What the other plants have on this plant's product mix. None if they make nothing in common."""
-    a, b, pid = (d[c].to_numpy(dtype=float) for c in (*AGG[dom], "product_id"))
-    m = ~(np.isnan(a) | np.isnan(b) | np.isnan(pid))
-    if not m.any():
-        return None
-    a, b, mine = a[m], b[m], d.plant_id.to_numpy()[m] == plant_id
-    u, at = np.unique(pid[m], return_inverse=True)
-    add = lambda v, k: np.bincount(at[k], weights=v[k], minlength=len(u))
-    n, ra, rb = add(b, mine), add(a, ~mine), add(b, ~mine)
-    ok = (n > 0) & (rb > 0)
-    return float((n[ok] * ra[ok] / rb[ok]).sum() / n[ok].sum()) if ok.any() else None
+    own, rest = (x.groupby("product_id")[["events", "base"]].sum() for x in (m[m.plant_id == plant_id], m[m.plant_id != plant_id]))
+    t = own.join(rest, rsuffix="_rest", how="inner")
+    t = t[(t.base > 0) & (t.base_rest > 0)]
+    return float((t.base * t.events_rest / t.base_rest).sum() / t.base.sum()) if len(t) else None
 
 
 def explained(p: pd.DataFrame, e: pd.DataFrame, dom: str, narrow: bool) -> dict:
@@ -271,7 +272,13 @@ def trend(p: pd.DataFrame, dom: str) -> dict | None:
 
 
 def monthly(p: pd.DataFrame, dom: str) -> list[dict]:
-    return [{"month": m, "rate": r[2], "amount": r[0]} for m, g in p.groupby(p.date.dt.strftime("%Y-%m")) if (r := rate(g, dom))[2] is not None]
+    if p.empty:
+        return []
+    a, b = (p[c].to_numpy(dtype=float) for c in AGG[dom])
+    k = ~(np.isnan(a) | np.isnan(b))
+    u, at = np.unique(p.date.to_numpy().astype("datetime64[M]"), return_inverse=True)
+    top, of = (np.bincount(at[k], weights=v[k], minlength=len(u)) for v in (a, b))
+    return [{"month": str(m), "rate": float(t / n), "amount": float(t)} for m, t, n in zip(u, top, of) if n > 0]
 
 
 def first_pass(e: pd.DataFrame) -> dict:
@@ -335,14 +342,14 @@ def domain(db: Session, dom: str, p: pd.DataFrame, e: pd.DataFrame, f: F) -> dic
 
 def plants(p: pd.DataFrame, es: dict[str, pd.DataFrame], f: F) -> list[dict]:
     ids = sorted(set(p.plant_id.dropna().astype(int)) | {int(i) for e in es.values() for i in e.plant_id.unique()})
-    out = []
+    out, mixes = [], {d: mix(p, d) for d in es}
     for i in ids:
         x = p[p.plant_id == i]
         r = {"plant_id": i, "plant": x.plant.iloc[0] if len(x) else next(e.plant[e.plant_id == i].iloc[0] for e in es.values() if (e.plant_id == i).any())}
         for dom, e in es.items():
             y = e[e.plant_id == i]
             ex = explained(x, y, dom, f.narrow)
-            r[dom] = {k: ex[k] for k in ("total", "of", "share", "unexplained", "unexplained_share", "covered", "detailed", "basis")} | {"trend": None if f.narrow else trend(x, dom), "same_products": None if f.narrow else same_products(p, dom, i)}
+            r[dom] = {k: ex[k] for k in ("total", "of", "share", "unexplained", "unexplained_share", "covered", "detailed", "basis")} | {"trend": None if f.narrow else trend(x, dom), "same_products": None if f.narrow else same_products(mixes[dom], i)}
         out.append(r)
     return out
 

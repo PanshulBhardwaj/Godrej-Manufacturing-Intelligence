@@ -13,9 +13,10 @@ from . import planner as pl
 from .feasible import day, say_qty
 
 
-def board(db: Session, dataset_id: int | None, plant_id: int | None, start: date | None, days: int, plants: tuple | None = None) -> dict:
+def board(db: Session, dataset_id: int | None, plant_id: int | None, start: date | None, days: int, plants: tuple | None = None, R: pl.Resources | None = None) -> dict:
+    """R: the set-up, if the caller has just loaded it."""
     ds = an.resolve_dataset(db, dataset_id)
-    R = pl.load(db, ds.id)
+    R = R or pl.load(db, ds.id)
     start = start or R.now.date()
     a, b = datetime.combine(start, time()), datetime.combine(start + timedelta(days=days), time())
     name, prod = pl.plants_known(db), dict(db.execute(select(Product.id, Product.name)).all())
@@ -53,12 +54,12 @@ def _open(R, plant, line, a, b) -> list[tuple]:
     return [(w.start, w.end, n[w.shift]) for w in pl.windows(R, plant, line, a, b)]
 
 
-def conflicts(db: Session, dataset_id: int | None, plants: tuple | None = None) -> dict:
+def conflicts(db: Session, dataset_id: int | None, plants: tuple | None = None, R: pl.Resources | None = None) -> dict:
     """Approved work that no longer fits what is on file now: a stop or closed day was added, a delivery is late, people are missing.
 
     Every approved order is tested against today's set-up exactly as it was promised. Nothing is moved: a person decides."""
     ds = an.resolve_dataset(db, dataset_id)
-    R, name, out = pl.load(db, ds.id), pl.plants_known(db), []
+    R, name, out = R or pl.load(db, ds.id), pl.plants_known(db), []
     prod = dict(db.execute(select(Product.id, Product.name)).all())
     S = db.execute(select(ScheduleSlot, ProductionLine).join(ProductionLine, ProductionLine.id == ScheduleSlot.line_id).join(CustomerOrder, CustomerOrder.id == ScheduleSlot.order_id)
                    .where(CustomerOrder.dataset_id == ds.id, CustomerOrder.status == "approved", ScheduleSlot.ends_at > R.now).order_by(ScheduleSlot.starts_at)).all()
@@ -115,10 +116,10 @@ def say(t: datetime) -> str:
     return f"{day(t)}, {t:%H:%M}"
 
 
-def materials(db: Session, dataset_id: int | None, plants: tuple | None = None, money: bool = True) -> dict:
+def materials(db: Session, dataset_id: int | None, plants: tuple | None = None, money: bool = True, R: pl.Resources | None = None) -> dict:
     """For each plant and material: on hand, reserved, safety stock, free, on its way, and when it runs below the order point."""
     ds = an.resolve_dataset(db, dataset_id)
-    R, name, today = pl.load(db, ds.id), pl.plants_known(db), None
+    R, name = R or pl.load(db, ds.id), pl.plants_known(db)
     today = R.now.date()
     from ..models import MaterialPolicy
     order_at = {(x.plant_id, x.material_id): x.reorder_point for x in db.scalars(select(MaterialPolicy).where(MaterialPolicy.active.is_(True)))}

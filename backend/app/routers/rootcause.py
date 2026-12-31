@@ -113,7 +113,7 @@ def put_machine(mid: int, b: MachineIn, db: Session = Depends(get_db), actor: st
     m = db.get(Machine, mid)
     if not m:
         raise ApiError(404, "not_found", "That machine does not exist.")
-    db.add(AuditLog(action="machine_changed", actor=actor, detail={"id": mid, "from": m.hours_per_day, "to": b.hours_per_day}))
+    db.add(AuditLog(action="machine_changed", actor=actor, detail={"id": mid, "from": m.hours_per_day, "to": b.hours_per_day, "before": {"hours_per_day": m.hours_per_day}, "after": {"hours_per_day": b.hours_per_day}}))
     m.hours_per_day = b.hours_per_day; db.commit()
     return {"id": m.id, "machine": m.code, "hours_per_day": m.hours_per_day}
 
@@ -196,6 +196,8 @@ class ChangeIn(BaseModel):
 @router.patch("/investigations/{iid}")
 def change(iid: int, b: ChangeIn, f: rc.F = Depends(filters), db: Session = Depends(get_db), actor: str = AdminDep):
     i = _one(db, iid, f)
+    say = lambda: {k: getattr(i, k) for k in ("owner", "department", "priority")}
+    old = say()
     for k in ("owner", "department", "priority"):
         v = getattr(b, k)
         if v is not None and v != getattr(i, k):
@@ -203,6 +205,7 @@ def change(iid: int, b: ChangeIn, f: rc.F = Depends(filters), db: Session = Depe
             setattr(i, k, v or None)
     if (b.note or "").strip():
         iv._log(db, i, actor, "note", b.note.strip())
+    db.add(AuditLog(action="investigation_changed", actor=actor, detail={"id": i.id, "before": old, "after": say(), "note_added": bool((b.note or "").strip())}))
     return _done(db, i, f)
 
 

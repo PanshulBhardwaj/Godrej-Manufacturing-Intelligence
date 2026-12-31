@@ -390,7 +390,7 @@ def execute(tasks: list[Task], entities: dict, timeout: float = TIMEOUT, done: d
             for f, (t, limit) in list(running.items()):
                 if time.monotonic() >= limit:
                     del running[f]
-                    results[t.name] = AgentResult(task=t.name, agent=t.agent, label=t.label, status="failed", attempts=1, duration_ms=int((t.timeout or timeout) * 1000), error="This step took too long and was stopped.", kind=t.kind)
+                    results[t.name] = AgentResult(task=t.name, agent=t.agent, label=t.label, status="failed", attempts=1, duration_ms=int((t.timeout or timeout) * 1000), error="This step took too long, so nobody waited for it. Look at what it did before you start it again.", kind=t.kind)
                     yield results[t.name]
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

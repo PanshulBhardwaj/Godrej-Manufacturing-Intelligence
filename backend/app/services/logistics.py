@@ -43,7 +43,7 @@ def public_on(db: Session) -> bool:
 
 
 def set_public(db: Session, on: bool) -> bool:
-    db.merge(Setting(key="public_rates", value={"on": bool(on)})); db.commit()
+    db.merge(Setting(key="public_rates", value={"on": bool(on)})); db.flush()
     return on
 
 
@@ -56,7 +56,7 @@ def set_assumptions(db: Session, values: dict) -> dict:
         row.value = new
     else:
         db.add(Setting(key="logistics", value=new))
-    db.commit()
+    db.flush()
     return new
 
 

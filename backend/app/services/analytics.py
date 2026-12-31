@@ -1,6 +1,7 @@
 """Query + aggregation layer used by the API routes (business logic lives here, not in routes)."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -9,7 +10,8 @@ import pandas as pd
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from ..models import Dataset, Plant, Product, ProductCategory, ProductionRecord, Setting
+from ..models import Dataset, Plant, ProductionRecord, Setting
+from . import frames
 from . import freshness as fr
 from . import scoring as sc
 
@@ -52,7 +54,7 @@ def set_rules(db: Session, min_coverage: float | None, aging_after: int | None, 
     lim = {**fr.DEFAULT, **{k: v[k] for k in fr.DEFAULT if k in v}}
     if lim["aging_after"] >= lim["stale_after"]:
         raise ApiError(422, "bad_limits", "Data must count as aging before it counts as stale.")
-    db.merge(Setting(key="rules", value=v)); db.commit()
+    db.merge(Setting(key="rules", value=v)); db.flush()       # the route commits it together with the audit entry
     return get_rules(db)
 
 
@@ -82,7 +84,7 @@ def set_weights(db: Session, weights: dict) -> dict:
         row.value = clean
     else:
         db.add(Setting(key="weights", value=clean))
-    db.commit()
+    db.flush()
     return clean
 
 
@@ -103,31 +105,7 @@ def load_frame(db: Session, f: Filters) -> tuple[pd.DataFrame, Dataset]:
     """Load records for a dataset with every filter EXCEPT the date range (dates are sliced in memory
     so that reference costs and previous-period comparisons use the same base data)."""
     ds = resolve_dataset(db, f.dataset_id)
-    R = ProductionRecord
-    stmt = (select(R.date, R.plant_id, Plant.name.label("plant"), R.product_id, Product.name.label("product"),
-                   ProductCategory.name.label("category"), ProductCategory.id.label("category_id"), *[getattr(R, c) for c in sc.NUM_COLS])
-            .join(Plant, Plant.id == R.plant_id)
-            .outerjoin(Product, Product.id == R.product_id)
-            .outerjoin(ProductCategory, ProductCategory.id == Product.category_id)
-            .where(R.dataset_id == ds.id))
-    if f.plant_ids:
-        stmt = stmt.where(R.plant_id.in_(f.plant_ids))
-    if f.product_id:
-        stmt = stmt.where(R.product_id == f.product_id)
-    if f.category_id:
-        stmt = stmt.where(Product.category_id == f.category_id)
-    if f.upload_id:
-        stmt = stmt.where(R.upload_id == f.upload_id)
-    if f.scope is not None:
-        stmt = stmt.where(R.plant_id.in_(f.scope))
-    df = pd.read_sql(stmt, db.connection())
-    df["date"] = pd.to_datetime(df["date"])
-    for c in sc.NUM_COLS + ["product_id", "category_id"]:
-        df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
-    for c in f.hide:                 # removed here, so nothing calculated later can contain them
-        if c in df:
-            df[c] = np.nan
-    return df, ds
+    return frames.records(db, ds.id, f), ds
 
 
 def slice_dates(df: pd.DataFrame, a: date | None, b: date | None) -> pd.DataFrame:
@@ -167,21 +145,31 @@ def _clean(o):
     return o
 
 
+def _kept(db: Session, ds: int, what: str, work):
+    return frames.keep(db, ds, Filters(ds), what, work)
+
+
+def _figures(db: Session, ds: Dataset, f: Filters, full: pd.DataFrame, cur: pd.DataFrame) -> tuple[dict, dict]:
+    """Reference costs of these records and the figures of every plant in the period."""
+    ref = frames.keep(db, ds.id, Filters(**{**f.__dict__, "date_from": None, "date_to": None}), "reference", lambda: sc.reference_costs(full))
+    return ref, deepcopy(frames.keep(db, ds.id, f, "plant figures", lambda: _plant_kpis(cur, ref)))
+
+
 def freshness(db: Session, dataset_id: int, records: int | None = None, plant_id: int | None = None) -> dict:
     """Age of the newest usable production record of a dataset, or of one plant in it."""
     from .automation import today
     w = [ProductionRecord.dataset_id == dataset_id, *([ProductionRecord.plant_id == plant_id] if plant_id else [])]
     if records is None:
-        records = db.scalar(select(func.count(ProductionRecord.id)).where(*w))
-    u, a, b = db.execute(select(func.count(ProductionRecord.id), func.min(ProductionRecord.date), func.max(ProductionRecord.date)).where(*w, ProductionRecord.produced_qty.is_not(None))).one()
+        records = _kept(db, dataset_id, f"count {plant_id}", lambda: db.scalar(select(func.count(ProductionRecord.id)).where(*w)))
+    u, a, b = _kept(db, dataset_id, f"usable {plant_id}", lambda: tuple(db.execute(select(func.count(ProductionRecord.id), func.min(ProductionRecord.date), func.max(ProductionRecord.date)).where(*w, ProductionRecord.produced_qty.is_not(None))).one()))
     return fr.describe(a, b, records, u, today(), fr.limits(db))
 
 
 def dataset_summary(db: Session, ds: Dataset) -> dict:
-    n, mn, mx = db.execute(select(func.count(ProductionRecord.id), func.min(ProductionRecord.date),
-                                  func.max(ProductionRecord.date)).where(ProductionRecord.dataset_id == ds.id)).one()
+    n, mn, mx = _kept(db, ds.id, "span", lambda: tuple(db.execute(select(func.count(ProductionRecord.id), func.min(ProductionRecord.date),
+                                                                         func.max(ProductionRecord.date)).where(ProductionRecord.dataset_id == ds.id)).one()))
     fresh = freshness(db, ds.id, n)
-    plants = db.scalar(select(func.count(func.distinct(ProductionRecord.plant_id))).where(ProductionRecord.dataset_id == ds.id))
+    plants = _kept(db, ds.id, "plants", lambda: db.scalar(select(func.count(func.distinct(ProductionRecord.plant_id))).where(ProductionRecord.dataset_id == ds.id)))
     return {"id": ds.id, "name": ds.name, "source": ds.source, "data_type": ds.data_type, "is_demo": ds.is_demo,
             "description": ds.description, "created_at": ds.created_at.isoformat() if ds.created_at else None,
             "freshness": fresh, "record_count": n, "date_min": str(mn) if mn else None, "date_max": str(mx) if mx else None, "plant_count": plants}
@@ -194,12 +182,12 @@ def rankings(db: Session, f: Filters, compare_previous: bool = True) -> dict:
     out = {"dataset": dataset_summary(db, ds), "filters": f.describe(), "weights": weights}
     if full.empty:
         return {**out, "empty": True, "plants": [], "message": "No records match the selected filters."}
-    ref = sc.reference_costs(full)
     cur = slice_dates(full, f.date_from, f.date_to)
     if cur.empty:
         return {**out, "empty": True, "plants": [], "message": "No records in the selected period."}
+    ref, figures = _figures(db, ds, f, full, cur)
     least = get_min_coverage(db)
-    ranked = sc.rank_plants(_plant_kpis(cur, ref), weights, least)
+    ranked = sc.rank_plants(figures, weights, least)
     prev_info = None
     if compare_previous:
         w = _previous_window(f, full)
@@ -235,13 +223,14 @@ def trends(db: Session, f: Filters, granularity: str = "month") -> dict:
     df = slice_dates(full, f.date_from, f.date_to)
     if df.empty:
         return {"empty": True, "granularity": granularity, "periods": [], "series": []}
-    ref = sc.reference_costs(full)
-    df = df.copy()
-    per = df.date.dt.to_period(FREQ[granularity])
-    df["period"] = per.dt.start_time.dt.strftime("%Y-%m-%d")
+    ref, _ = _figures(db, ds, f, full, df)
+
+    def work():
+        day, at = np.unique(df.date.to_numpy(), return_inverse=True)
+        start = pd.DatetimeIndex(day).to_period(FREQ[granularity]).start_time.strftime("%Y-%m-%d").to_numpy(dtype=object)
+        return [(period, _plant_kpis(g, ref), sc.compute_kpis(g, ref)) for period, g in df.groupby(start[at])]
     rows, network, least = [], [], get_min_coverage(db)
-    for period, g in df.groupby("period"):
-        pk = _plant_kpis(g, ref)
+    for period, pk, nk in frames.keep(db, ds.id, f, f"trend {granularity}", work):
         ranked = sc.rank_plants(pk, weights, least) if granularity != "day" else []
         rk = {r["plant_id"]: r for r in ranked}
         for pid, (name, k) in pk.items():
@@ -251,7 +240,6 @@ def trends(db: Session, f: Filters, granularity: str = "month") -> dict:
                          "rejection_rate": k.get("rejection_rate"), "utilization": k.get("capacity_utilization"),
                          "availability": k.get("machine_availability"), "on_time_delivery": k.get("on_time_delivery"),
                          "score": r["overall_score"] if r else None, "rank": r["rank"] if r else None})
-        nk = sc.compute_kpis(g, ref)
         network.append({"period": period, "production": nk.get("total_production"), "total_cost": nk.get("total_cost"),
                         "rejection_rate": nk.get("rejection_rate"), "utilization": nk.get("capacity_utilization")})
     periods = sorted({r["period"] for r in rows})
@@ -270,9 +258,9 @@ def overview(db: Session, f: Filters) -> dict:
     if df.empty:
         return {**base, "empty": True, "message": "No records match the selected filters."}
     weights = get_weights(db)
-    ref = sc.reference_costs(full)
+    ref, figures = _figures(db, ds, f, full, df)
     net = sc.compute_kpis(df, ref)
-    ranked = sc.rank_plants(_plant_kpis(df, ref), weights, get_min_coverage(db))
+    ranked = sc.rank_plants(figures, weights, get_min_coverage(db))
     scored = [r for r in ranked if r["rank"]]
     plants = [{"plant_id": r["plant_id"], "plant": r["plant"], "score": r["overall_score"], "rank": r["rank"],
                "coverage": r["coverage"], "status": r["status"], "partial_score": r["partial_score"], "reliability": r["reliability"], **{k: r["kpis"].get(k) for k in (

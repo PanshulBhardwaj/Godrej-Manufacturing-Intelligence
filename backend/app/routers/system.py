@@ -75,6 +75,11 @@ def _view(db, i: Integration) -> dict:
     return {**{k: getattr(i, k) for k in ("id", "name", "system", "adapter", "kind", "address", "secret_env", "dataset_id", "mapping", "enabled")}, "runs": [{"status": x.status, "detail": x.detail, "upload_id": x.upload_id, "at": x.created_at.isoformat()} for x in r]}
 
 
+def _said(i: Integration) -> dict:
+    """For the audit log. The address goes in without its query, where some systems expect a key. secret_env is only the name of a variable."""
+    return {**{k: getattr(i, k) for k in ("name", "system", "adapter", "kind", "secret_env", "dataset_id", "mapping", "enabled")}, "address": i.address.split("?")[0].split("#")[0]}
+
+
 def _find(db, i) -> Integration:
     x = db.get(Integration, i)
     if not x:
@@ -94,16 +99,17 @@ def add_integration(b: IntegrationIn, db: Session = Depends(get_db), actor: str 
     if db.scalar(select(Integration).where(Integration.name == b.name.strip())):
         raise ApiError(409, "duplicate", "A connection with this name exists.")
     i = Integration(**{**v, "name": b.name.strip()}, created_by=actor)
-    db.add(i); db.add(AuditLog(action="integration_added", detail={"name": b.name, "adapter": b.adapter}, actor=actor)); db.commit()
+    db.add(i); db.flush(); db.add(AuditLog(action="integration_added", detail={"id": i.id, "name": b.name, "adapter": b.adapter, "after": _said(i)}, actor=actor)); db.commit()
     return _view(db, i)
 
 
 @router.put("/integrations/{iid}", tags=["integrations"])
 def change_integration(iid: int, b: IntegrationIn, db: Session = Depends(get_db), actor: str = AdminDep):
     i = _find(db, iid)
+    old = _said(i)
     for k, v in integrations.check(db, b.model_dump()).items():
         setattr(i, k, v)
-    db.add(AuditLog(action="integration_changed", detail={"id": iid, "enabled": b.enabled}, actor=actor)); db.commit()
+    db.add(AuditLog(action="integration_changed", detail={"id": iid, "enabled": b.enabled, "before": old, "after": _said(i)}, actor=actor)); db.commit()
     return _view(db, i)
 
 
@@ -111,7 +117,7 @@ def change_integration(iid: int, b: IntegrationIn, db: Session = Depends(get_db)
 def delete_integration(iid: int, db: Session = Depends(get_db), actor: str = AdminDep):
     i = _find(db, iid)
     db.execute(delete(IntegrationRun).where(IntegrationRun.integration_id == iid))
-    db.delete(i); db.add(AuditLog(action="integration_deleted", detail={"name": i.name}, actor=actor)); db.commit()
+    db.delete(i); db.add(AuditLog(action="integration_deleted", detail={"id": iid, "name": i.name, "before": _said(i), "after": None}, actor=actor)); db.commit()
     return {"deleted": iid}
 
 

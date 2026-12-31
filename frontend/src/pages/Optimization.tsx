@@ -93,6 +93,7 @@ function Results({ res, onUseDate }: { res: any; onUseDate?: (d: string) => void
           </Card>
       </>}
 
+      {res.notices?.length > 0 && <div role="note" className="border border-warn/30 rounded-xl p-4 text-sm text-warn space-y-1">{res.notices.map((n: string) => <p key={n}>{n}</p>)}</div>}
       {res.status === 'feasible' && <p role="status" className="text-sm text-warn">{res.message}</p>}
       {(res.status === 'infeasible' || res.status === 'not_solved') && <div className="rounded-3xl border border-bad/35 bg-bad/10 p-6" role="alert">
         <div className="font-display text-3xl text-ink mb-2">{res.status === 'not_solved' ? 'The plan could not be calculated' : 'This order cannot be met as specified'}</div>

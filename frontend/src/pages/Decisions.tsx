@@ -4,10 +4,11 @@ import { Badge, Btn, Card, Empty, ErrorBox, Field, Input, Select, Spinner, Stat 
 import { Term } from '../components/help'
 import { api, day, fmt, inr, pct, useFetch } from '../lib'
 import { PageTitle } from '../components/page'
+import { useApp } from '../ctx'
 
 const TONE: Record<string, any> = { proposed: 'amber', deferred: 'slate', needs_analysis: 'navy', approved: 'navy', in_progress: 'navy', completed: 'green', rejected: 'red', cancelled: 'slate', closed: 'slate', superseded: 'slate' }
 const VERB: Record<string, string> = { approved: 'Approve', rejected: 'Reject', deferred: 'Defer', needs_analysis: 'Ask for more analysis', in_progress: 'Start work', completed: 'Record outcome', cancelled: 'Cancel', closed: 'Close', superseded: 'Replaced by another' }
-const BASIS: Record<string, string> = { finance: 'Confirmed by finance', calculated: 'Calculated from records', estimate: 'Estimate' }
+const BASIS: Record<string, string> = { finance: 'Given by finance, not verified in the app', calculated: 'Calculated from records', estimate: 'Estimate' }
 const label = (s: string) => s.replace('_', ' ')
 const Item = ({ l, children }: any) => <div><dt className="text-xs text-muted">{l}</dt><dd className="text-soft">{children ?? '–'}</dd></div>
 
@@ -48,13 +49,14 @@ function Row({ d, onDone }: { d: any; onDone: () => void }) {
 const VIEW: Record<string, (d: any) => boolean> = { Open: d => !['completed', 'rejected', 'cancelled', 'closed', 'superseded'].includes(d.status), 'Waiting for a decision': d => ['proposed', 'needs_analysis', 'deferred'].includes(d.status), 'Being carried out': d => ['approved', 'in_progress'].includes(d.status), 'Condition cleared': d => d.condition?.status === 'cleared' && !['completed', 'rejected', 'cancelled', 'closed', 'superseded'].includes(d.status), Finished: d => d.status === 'completed', All: () => true }
 
 export default function Decisions() {
-  const { data: d, error, reload } = useFetch<any>('/api/decisions'), [view, setView] = useState('Open')
+  const { datasetId } = useApp()
+  const { data: d, error, reload } = useFetch<any>(datasetId ? `/api/decisions?dataset_id=${datasetId}` : '/api/decisions'), [view, setView] = useState('Open')
   if (error) return <ErrorBox message={error} />
   if (!d) return <Spinner />
   const s = d.stats, items = d.items.filter(VIEW[view])
   return <div><PageTitle />
     {!d.items.length ? <Empty title="Nothing is being tracked yet" hint={<>Open <Link className="link" to="/profit">Profit and cost leakage</Link> and track an opportunity, or approve an <Link className="link" to="/allocation">order allocation</Link>.</>} /> : <div className="space-y-5">
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><Stat label="Waiting for a decision" value={s.awaiting} /><Stat label={<Term k="estimate">Approved, expected a year</Term>} value={inr(s.expected_open)} sub={`${s.implementing} being carried out${s.overdue ? `, ${s.overdue} overdue` : ''}`} /><Stat label={<Term k="realised">Realised so far</Term>} value={inr(s.realised)} sub={s.expected_of_completed != null ? `against ${inr(s.expected_of_completed)} expected${s.co2_realised_kg ? `, ${fmt(s.co2_realised_kg)} kg CO₂` : ''}` : 'no outcomes recorded yet'} /><Stat label="Success rate" value={pct(s.success_rate, 0)} sub="reached 80% of the expected saving" /></div>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><Stat label="Waiting for a decision" value={s.awaiting} /><Stat label={<Term k="estimate">Approved, expected a year</Term>} value={inr(s.expected_open)} sub={`${s.implementing} being carried out${s.overdue ? `, ${s.overdue} overdue` : ''}`} /><Stat label={<Term k="realised">Realised so far</Term>} value={inr(s.realised)} sub={s.expected_of_completed != null ? `against ${inr(s.expected_of_completed)} expected in this dataset${s.co2_realised_kg ? `, ${fmt(s.co2_realised_kg)} kg CO₂` : ''}` : 'no outcomes recorded yet'} /><Stat label="Success rate" value={pct(s.success_rate, 0)} sub="reached 80% of the expected saving" /></div>
       <Card action={<Select aria-label="Show" value={view} onChange={e => setView(e.target.value)}>{Object.keys(VIEW).map(v => <option key={v}>{v}</option>)}</Select>} title={`${items.length} ${items.length === 1 ? 'recommendation' : 'recommendations'}`}>{items.length ? <div className="divide-y divide-line">{items.map((x: any) => <Row key={`${x.id}-${x.status}`} d={x} onDone={reload} />)}</div> : <p className="text-sm text-muted">Nothing here.</p>}</Card></div>}
   </div>
 }

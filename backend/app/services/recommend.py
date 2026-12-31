@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import math
 from datetime import date, timedelta
+from functools import partial
 
 import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Plant, PlantProduct, Product, Recommendation
+from ..models import Plant, PlantProduct, Product, ProductionLine, Recommendation
 from . import analytics as an
-from . import bizcal
+from . import bizcal, planner
 from . import scoring as sc
 from .analytics import ApiError
 
@@ -46,13 +47,24 @@ def config() -> dict:
             "objectives": {k: {"label": v[0], "weights": v[1]} for k, v in OBJECTIVES.items()},
             "assumptions": ["Plants operate Monday-Saturday; deadlines are counted in operating days.",
                             "Free daily capacity = product capacity (master data) minus the recent average planned (or produced) quantity of that product, "
-                            "used as a proxy for existing commitments because no order book is loaded.",
+                            "used as a proxy for existing commitments. If the order book is marked complete, that average is not used. Orders approved in this app are always subtracted.",
                             "Output is reduced by the plant's historical machine availability for this product.",
+                            "Lines, shifts, people, materials and the time for changeovers count where they are set up, as in Orders. What changeovers and freight cost counts only in Orders.",
                             "Costs are the plant's recent cost per unit for this product; they are history, not a quote or a guarantee."]}
 
 
 def _wd(a: date, b: date) -> int:
     return bizcal.workdays(a, b)
+
+
+def not_past(db: Session, start: date | None, deadline: date | None) -> None:
+    """For requests from people. Backtests and replays look at the past on purpose and do not call this."""
+    bizcal.use(db)
+    today = bizcal.today()
+    if deadline and deadline < today:
+        raise ApiError(422, "past_due", f"The deadline, {deadline}, has already passed. Choose a date from today on.")
+    if start and start < today:
+        raise ApiError(422, "past_start", f"Production cannot start on {start}, because that day has passed. Choose today or later.")
 
 
 def _suitability(vals: dict, weights: dict) -> dict:
@@ -132,6 +144,15 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
         return _finish(db, req, ds, prod, qty, objective, weights, start, deadline, min_acc, (d_from, d_to), [], excluded,
                        "No plant is eligible for this product. Check Plants and products → Plant–product compatibility.", actor, persist)
 
+    # The order book. A caller that says how commitments are to be treated also subtracts the bookings itself (Orders), or replays the past (backtest).
+    from . import allocation as al                       # here, because allocation.py uses this file
+    count = req.get("_ignore_commitments") is None
+    no_proxy = al.book_complete(db, ds.id) if count else bool(req["_ignore_commitments"])
+    book = al.committed_units(db, ds.id, start, now=bizcal.now().replace(tzinfo=None)) if count else {}
+    R = planner.load(db, ds.id) if count else None
+    setup = R is not None and R.any()
+    share = lambda pid, d: planner.day_share(R, pid, d) if setup and planner.own_days(R, pid) else _wd(d, d)      # part of a working day
+    rates, rooms = al._plant_rates(db, ds.id, d_from, d_to, no_proxy) if book or setup else None, {}
     results = []
     for pl, c in eligible:
         g = pdf_all[pdf_all.plant_id == pl.id]
@@ -144,19 +165,48 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
         cap = float(c.daily_capacity_units) if c.daily_capacity_units is not None else (float(g.capacity_available.mean()) if g.capacity_available.notna().any() else None)
         days = k.get("days") or 0
         plan_days = g[g.planned_qty.notna() & g.produced_qty.notna()].date.nunique()
-        commit = (k["planned_total"] / plan_days) if k.get("planned_total") and plan_days else ((k["total_production"] / days) if days else None)
-        if req.get("_ignore_commitments"):
-            commit = 0.0   # replayed / what-if orders replace the plant's regular load
+        commit = (k["planned_total"] / plan_days) if k.get("planned_total") and plan_days else ((k["total_production"] / days) if days and k["total_production"] is not None else None)
+        if no_proxy:
+            commit = 0.0   # the order book, or the replayed order, replaces the plant's regular load
         avail_daily = max(0.0, cap - commit) if cap is not None and commit is not None else None
         if avail_daily is not None and pl.registered_capacity_units_per_day is not None:   # plant-wide ceiling shared by all products
             allp = hist[hist.plant_id == pl.id]
-            load = 0.0 if req.get("_ignore_commitments") else float(allp.planned_qty.fillna(allp.produced_qty).groupby(allp.date).sum().mean())
+            load = 0.0 if no_proxy else float(allp.planned_qty.fillna(allp.produced_qty).groupby(allp.date).sum().mean())
             avail_daily = min(avail_daily, max(0.0, pl.registered_capacity_units_per_day - load))
         avail_f = k.get("machine_availability")
         eff_daily = avail_daily * (avail_f if avail_f is not None else 1.0) if avail_daily is not None else None
         wd_to_deadline = _wd(start, deadline) if deadline else None
         max_by_deadline = eff_daily * wd_to_deadline if (eff_daily is not None and wd_to_deadline is not None) else None
-        work_days = math.ceil(qty / eff_daily) if eff_daily and eff_daily > 0 else None
+        work_days = math.ceil(qty / eff_daily - 1e-9) if eff_daily and eff_daily > 0 else None
+        jobs, room, ok_share = book.get(pl.id, []), None, 1 - (k.get("rejection_rate") or 0)
+        if (jobs or setup) and eff_daily and ok_share > 0:     # approved orders come first; the same calculation as in Orders, which counts good units
+            pp = planner.PlantPlan(R, pl.id, prod.id, start, ok_share, daily=eff_daily) if setup else None
+            if pp and pp.lines_only_elsewhere:
+                excluded.append({"plant_id": pl.id, "plant": pl.name, "stage": "lines", "reasons": [f"No production line here is set up for {prod.name}."]})
+                continue
+            wd = partial(planner.workdays, R, pl.id) if setup and planner.own_days(R, pl.id) else None
+            free = partial(al.free_units, pl.id, prod.id, eff_daily * ok_share, (avail_f if avail_f is not None else 1.0) * ok_share, rates, jobs, start, wd=wd)
+            last, limited = deadline or start + timedelta(days=al.HORIZON), pp if pp and pp.active else None
+            room = free(last)
+
+            def ready(day, free=free, pp=limited, ok=ok_share):                              # units made that can be ready by a day
+                n = free(day)["cap"]
+                return math.ceil((min(n, pp.most(day)) if pp and n else n) / ok - 1e-6)      # good units are whole, so dividing gives 3,199.6 for 3,200 made
+            rooms[pl.id] = ready
+            most = ready(last)
+            max_by_deadline = most if deadline else None
+            if limited or wd:
+                far = max(al.HORIZON, _wd(start, last))
+                work_days = al._first(1, far + 1, lambda n: ready(bizcal.after(start, n)) * ok_share >= math.floor(qty * ok_share + 1e-6) - 1e-6)      # whole good units
+                work_days = None if work_days > far else work_days
+                if work_days is None and not deadline:
+                    reasons.append(f"The lines, shifts, people and materials set up here do not allow {qty:,.0f} units within {far} working days (about {most:,.0f}).")
+                if limited:
+                    eff_daily = min(eff_daily, limited.usual_day())
+            else:
+                work_days = al._days_needed(room, qty * ok_share)
+        if jobs:
+            notes.append(f"{sum(u for _, u, _ in jobs):,.0f} units of approved orders are booked at this plant and come first.")
         completion = None
         if work_days:
             completion = bizcal.after(start, work_days)
@@ -167,8 +217,8 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
         if cap is None or avail_daily is None:
             reasons.append("Capacity cannot be determined (no capacity in master data or history).")
         elif eff_daily <= 0:
-            reasons.append("No free capacity: recent planned volume already uses the full product capacity.")
-        if deadline and not req.get("_allow_partial") and max_by_deadline is not None and max_by_deadline < qty:
+            reasons.append("No free capacity: recent planned volume already uses the full product capacity." if avail_daily <= 0 else "The lines, shifts and people set up here cannot make this product.")
+        if deadline and not req.get("_allow_partial") and max_by_deadline is not None and max_by_deadline < qty - 1e-6:
             reasons.append(f"Cannot finish {qty:,.0f} units by {deadline}: about {max_by_deadline:,.0f} units of free capacity before then (short by {qty - max_by_deadline:,.0f}).")
         if min_acc is not None and acc is not None and acc * 100 < float(min_acc):
             reasons.append(f"Historical acceptance {acc * 100:.2f}% is below the required {float(min_acc):.2f}%.")
@@ -179,9 +229,9 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
 
         net = network_ranked.get(pl.id)
         row = {"plant_id": pl.id, "plant": pl.name, "location": pl.location, "approval_status": c.approval_status,
-               "est_unit_cost": cpu, "est_total_cost": cpu * qty if cpu is not None else None,
+               "est_unit_cost": cpu, "est_good_unit_cost": cpu / (acc if acc is not None else 1) if cpu is not None and acc != 0 else None, "est_total_cost": cpu * qty if cpu is not None else None,
                "daily_capacity": cap, "committed_daily": commit, "free_daily_capacity": avail_daily, "effective_daily_output": eff_daily,
-               "max_units_by_deadline": max_by_deadline, "working_days_needed": work_days,
+               "max_units_by_deadline": max_by_deadline, "booked_units": room["booked"] / ok_share if room else 0.0, "working_days_needed": work_days,
                "expected_completion": str(completion) if completion else None,
                "meets_deadline": (None if not deadline or completion is None else bool(completion <= deadline)),
                "acceptance_rate": acc, "rejection_rate": k.get("rejection_rate"), "machine_availability": avail_f,
@@ -193,7 +243,7 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
                "notes": notes, "gate_failures": reasons}
         vals = {"cost": k.get("cost_index"), "quality": acc, "efficiency": k.get("target_achievement"), "machine": avail_f,
                 "delivery": k.get("on_time_delivery"), "materials": (k.get("material_availability_pct")),
-                "capacity_slack": (max_by_deadline / qty if max_by_deadline is not None else (eff_daily * 30 / qty if eff_daily else None)),
+                "capacity_slack": (max_by_deadline / qty if max_by_deadline is not None else (max(0.0, eff_daily * 30 - (room["booked"] / ok_share if room else 0.0)) / qty if eff_daily else None)),
                 "time_slack": ((wd_to_deadline - work_days) / wd_to_deadline if (wd_to_deadline and work_days) else None)}
         row["suitability"] = _suitability(vals, weights)
         if reasons:
@@ -208,21 +258,22 @@ def recommend(db: Session, req: dict, actor: str | None = None, persist: bool = 
     msg = None
     if not results:
         msg = _no_plant_message(excluded, qty, deadline)
-    return _finish(db, req, ds, prod, qty, objective, weights, start, deadline, min_acc, (d_from, d_to), results, excluded, msg, actor, persist)
+    out = _finish(db, req, ds, prod, qty, objective, weights, start, deadline, min_acc, (d_from, d_to), results, excluded, msg, actor, persist)
+    return {**out, "_rooms": rooms, "_booked": set(book), "_share": share} if req.get("_rooms") else out
 
 
 def _explain(results: list[dict], objective: str) -> None:
     def best(key, low=False):
         v = [r[key] for r in results if r.get(key) is not None]
         return (min(v) if low else max(v)) if len(v) > 1 else None
-    b = {"est_unit_cost": best("est_unit_cost", True), "acceptance_rate": best("acceptance_rate"), "on_time_delivery": best("on_time_delivery"),
+    b = {"est_good_unit_cost": best("est_good_unit_cost", True), "acceptance_rate": best("acceptance_rate"), "on_time_delivery": best("on_time_delivery"),
          "machine_availability": best("machine_availability"), "target_achievement": best("target_achievement"), "working_days_needed": best("working_days_needed", True)}
     for r in results:
         adv, lim = [], []
-        if b["est_unit_cost"] is not None and r["est_unit_cost"] == b["est_unit_cost"]:
-            adv.append(f"Lowest cost per unit (₹{r['est_unit_cost']:.2f})")
-        elif r["est_unit_cost"] is not None and b["est_unit_cost"]:
-            lim.append(f"Cost per unit {((r['est_unit_cost'] / b['est_unit_cost']) - 1) * 100:.1f}% above the cheapest eligible plant")
+        if b["est_good_unit_cost"] is not None and r["est_good_unit_cost"] == b["est_good_unit_cost"]:
+            adv.append(f"Lowest cost for each good unit (₹{r['est_good_unit_cost']:.2f})")
+        elif r["est_good_unit_cost"] is not None and b["est_good_unit_cost"]:
+            lim.append(f"Cost for each good unit {((r['est_good_unit_cost'] / b['est_good_unit_cost']) - 1) * 100:.1f}% above the cheapest eligible plant")
         if b["acceptance_rate"] is not None and r["acceptance_rate"] == b["acceptance_rate"]:
             adv.append(f"Best quality ({r['acceptance_rate'] * 100:.2f}% accepted)")
         elif r["acceptance_rate"] is not None and b["acceptance_rate"] is not None and (b["acceptance_rate"] - r["acceptance_rate"]) > 0.005:
@@ -262,12 +313,28 @@ def _no_plant_message(excluded: list[dict], qty: float, deadline) -> str:
     return msg.strip()
 
 
+def not_checked(db: Session, plants: list[int]) -> list[str]:
+    """Shown next to the result: what is set up for these plants, but only counts in full in Orders."""
+    names = sorted(db.scalars(select(Plant.name).where(Plant.id.in_(select(ProductionLine.plant_id).where(ProductionLine.plant_id.in_(plants))))))
+    return [f"The lines, shifts, people and materials set up for {', '.join(names)} are counted. What changeovers and freight cost is not, and no time is reserved. Check this order under Orders before you promise it."] if names else []
+
+
+def _notices(db: Session, results: list[dict]) -> list[str]:
+    if not results:
+        return []
+    top, known = results[0], [r for r in results if r["est_good_unit_cost"] is not None]
+    out = ["Cost is for the units made. It leaves out rejects and freight; Orders counts both."]
+    if known and top["est_good_unit_cost"] is not None and (b := min(known, key=lambda r: r["est_good_unit_cost"]))["est_good_unit_cost"] < top["est_good_unit_cost"] - 0.005:
+        out.append(f"Counting rejects, {b['plant']} is cheaper: ₹{b['est_good_unit_cost']:.2f} for each good unit, against ₹{top['est_good_unit_cost']:.2f} at {top['plant']}.")
+    return out + not_checked(db, [r["plant_id"] for r in results])
+
+
 def _finish(db, req, ds, prod, qty, objective, weights, start, deadline, min_acc, window, results, excluded, msg, actor, persist):
     out = {"dataset": an.dataset_summary(db, ds), "product": {"id": prod.id, "name": prod.name, "brand": prod.brand},
            "request": {"quantity": qty, "objective": objective, "objective_label": OBJECTIVES[objective][0], "start_date": str(start),
                        "deadline": str(deadline) if deadline else None, "min_acceptance_pct": min_acc, "history_from": str(window[0]),
                        "history_to": str(window[1]), "weights": weights},
-           "recommended": results[0] if results else None, "ranking": results, "excluded": excluded, "message": msg,
+           "recommended": results[0] if results else None, "ranking": results, "excluded": excluded, "message": msg, "notices": _notices(db, results),
            "disclaimer": "Based on historical performance in the selected dataset; it is not a guarantee of future performance, a quote, or a booking.",
            "assumptions": config()["assumptions"]}
     out = an._clean(out)

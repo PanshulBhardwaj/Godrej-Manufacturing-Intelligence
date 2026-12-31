@@ -122,9 +122,9 @@ def move(db: Session, i: Investigation, status: str, actor: str, *, note: str | 
         i.decision_id = None
     if back:
         i.resolved_on = i.verified = i.implemented_on = i.decision_id = None
-    i.status = status
+    old, i.status = i.status, status
     _log(db, i, actor, "status", note if status != "monitoring" or not i.implemented_on else f"Action carried out on {causes.day(i.implemented_on)}." + (f" {note}" if note else ""), status)
-    db.add(AuditLog(action="investigation_status", actor=actor, detail={"id": i.id, "status": status}))
+    db.add(AuditLog(action="investigation_status", actor=actor, detail={"id": i.id, "status": status, "before": {"status": old}, "after": {"status": status}}))
 
 
 def cause(db: Session, i: Investigation, text: str, level: str, proof: str | None, actor: str) -> None:
@@ -133,9 +133,10 @@ def cause(db: Session, i: Investigation, text: str, level: str, proof: str | Non
         raise ApiError(409, "not_started", "Start the investigation first.")
     if level == "confirmed" and len((proof or "").strip()) < 10:
         raise ApiError(422, "proof_required", "Say how the cause was checked, for example a measurement, an inspection or a trial.")
+    old = {"level": i.cause_level, "text": i.root_cause}
     i.root_cause, i.cause_level, i.cause_by = text.strip(), level, actor
     _log(db, i, actor, "change", f"Cause {'confirmed' if level == 'confirmed' else 'suspected'}: {dot(text)}" + (f" How it was checked: {dot(proof)}" if proof else ""))
-    db.add(AuditLog(action="investigation_cause", actor=actor, detail={"id": i.id, "level": level}))
+    db.add(AuditLog(action="investigation_cause", actor=actor, detail={"id": i.id, "level": level, "before": old, "after": {"level": level, "text": i.root_cause}}))
 
 
 def propose(db: Session, i: Investigation, f: rc.F, actor: str, *, action: str, preventive: str | None, cut: float | None, target_date: date | None, cost: float | None, risk: str | None, owner: str | None) -> Decision:
@@ -169,6 +170,7 @@ def follow(db: Session, d: Decision, actor: str, reason: str | None) -> None:
     i = db.scalar(select(Investigation).where(Investigation.decision_id == d.id))
     if not i:
         return
+    old = i.status
     if d.status == "approved" and i.status == "action_proposed":
         i.status, i.owner = "approved", i.owner or d.owner; _log(db, i, actor, "status", "The action was approved." + (f" {reason}" if reason else ""), "approved")
     elif d.status in ("rejected", "closed", "superseded", "cancelled") and i.status in ("action_proposed", "approved", "in_progress"):
@@ -178,6 +180,8 @@ def follow(db: Session, d: Decision, actor: str, reason: str | None) -> None:
         i.status = "in_progress"; _log(db, i, actor, "status", "Work on the action started.", "in_progress")
     elif d.status == "completed":
         _log(db, i, actor, "change", f"A real saving of {inr(float(d.actual_saving))} was recorded under Decisions." if d.actual_saving is not None else "The decision was completed.")
+    if i.status != old:
+        db.add(AuditLog(action="investigation_status", actor=actor, detail={"id": i.id, "status": i.status, "decision_id": d.id, "before": {"status": old}, "after": {"status": i.status}}))
 
 
 # ---------------- before and after ----------------

@@ -40,6 +40,7 @@ def create_recommendation(b: RecommendIn, db: Session = Depends(get_db), actor: 
         bad = [k for k in b.weights if k not in rc.CRITERIA]
         if bad or any(v < 0 for v in b.weights.values()):
             raise ApiError(422, "bad_weights", f"Weights must be non-negative and keyed by {list(rc.CRITERIA)}.")
+    rc.not_past(db, b.start_date, b.deadline)
     return rc.recommend(db, b.model_dump(), actor)
 
 

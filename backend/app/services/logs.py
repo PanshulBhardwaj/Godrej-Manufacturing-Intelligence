@@ -1,6 +1,7 @@
 """Logging and protective headers."""
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import time
@@ -10,6 +11,7 @@ from ..config import get_settings
 
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 log = logging.getLogger("godrej_mi.http")
+REQUEST: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)       # the audit log keeps it with every entry
 
 
 class Json(logging.Formatter):
@@ -30,6 +32,7 @@ def setup(level: str, fmt: str):
 async def secure(request, call_next):
     """Every answer carries headers that stop framing, sniffing and foreign scripts. Slow or failed requests are logged, without their content."""
     t, rid = time.perf_counter(), uuid.uuid4().hex[:12]
+    REQUEST.set(rid)
     res = await call_next(request)
     h, s = res.headers, get_settings()
     h["X-Content-Type-Options"], h["X-Frame-Options"], h["Referrer-Policy"], h["Permissions-Policy"], h["X-Request-Id"] = "nosniff", "DENY", "same-origin", "camera=(), microphone=(), geolocation=()", rid

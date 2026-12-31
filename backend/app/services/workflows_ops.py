@@ -13,7 +13,7 @@ from . import bizdata, demand, green, integrations, quality
 from . import decisions as dc
 from .allocation import inr
 from .automation import Ctx, Option, Step, Workflow
-from .workflows import DAILY, OPEN, _day
+from .workflows import DAILY, OPEN, _day, still_wanted
 
 NO_AI = {"status": "off", "comments": [], "models": [], "removed": 0}
 
@@ -203,12 +203,15 @@ def gr_report(c: Ctx) -> dict:
 # ================= results of decisions =================
 def tr_measure(c: Ctx) -> dict:
     """Read the records after each approved change. The result is stored beside the decision; only a person can close it."""
-    rows = []
-    for d in c.db.scalars(select(Decision).where(Decision.dataset_id == c.dataset_id, Decision.status.in_(("in_progress", "completed")))):
-        o = c.db.get(DecisionOutcome, d.id)
+    rows, same, df = [], {}, an.load_frame(c.db, an.Filters(dataset_id=c.dataset_id))[0]
+    mine = (Decision.dataset_id == c.dataset_id, Decision.status.in_(("in_progress", "completed")))
+    outs = {o.decision_id: o for o in c.db.scalars(select(DecisionOutcome).join(Decision, Decision.id == DecisionOutcome.decision_id).where(*mine))}
+    for d in c.db.scalars(select(Decision).where(*mine).order_by(Decision.id)):
+        o = outs.get(d.id)
         if not o or not o.started_on:
             rows.append({"id": d.id, "title": d.title, "status": d.status, "state": "no_start", "text": "No start date is recorded."}); continue
-        e = dc.evaluate(c.db, d, o.started_on)
+        k = (d.category, o.started_on) if d.category == "order_allocation" and d.title.startswith("Order ") else d.id      # nothing but the start matters for these, and there can be thousands of them; any other title may be one that can be measured
+        e = same[k] = same.get(k) or dc.evaluate(c.db, d, o.started_on, df)
         o.evaluation = {**e, "at": str(au.today()), "run": c.run_id}
         rows.append({"id": d.id, "title": d.title, "status": d.status, "expected": float(d.expected_saving) if d.expected_saving is not None else None, **e})
     c.db.commit()
@@ -225,16 +228,16 @@ def tr_chase(c: Ctx) -> dict:
 
 
 def tr_report(c: Ctx) -> dict:
-    m, h, o, seen = c.out["measure"], c.out["chase"], dc.overview(c.db)["stats"], _known(c)
+    m, h, o, seen = c.out["measure"], c.out["chase"], dc.overview(c.db, dataset_id=c.dataset_id)["stats"], _known(c)
     f = [_finding(f"late:{x['id']}", f"{x['title']} is {x['days']} days overdue", [f"Owner: {x['owner'] or 'nobody named'}."], action="Agree a new date, or stop it with a reason.", new=f"late:{x['id']}" not in seen) for x in h["late"]]
     f += [_finding(f"idle:{x['id']}", f"{x['title']} was approved but has not started", [f"{x['days']} days since the last step. Owner: {x['owner'] or 'nobody named'}."], action="Name an owner and a date.", new=f"idle:{x['id']}" not in seen) for x in h["idle"]]
     f += [_finding(f"why:{x['id']}", f"{x['title']}: the result differs from the estimate and nobody has said why", action="Record the reason in Decisions, so the next estimate is better.", new=f"why:{x['id']}" not in seen) for x in h["unexplained"]]
     for r in m["rows"]:
         if r["state"] == "measured" and r.get("saving") is not None:
             f.append(_finding(f"seen:{r['id']}", f"{r['title']}: the records show {inr(abs(r['per_month']))} a month {'saved' if r['per_month'] >= 0 else 'lost'}", [r["text"], r["caution"]], good=r["per_month"] >= 0, rupees=r["per_month"], new=f"seen:{r['id']}" not in seen))
-    head = "No decision has been approved yet, so there is nothing to follow." if not (m["rows"] or h["idle"] or h["late"] or o["completed"]) else f"{o['implementing']} being implemented, {len(h['late'])} overdue. " + (f"{inr(o['realised'])} of savings confirmed so far." if o["realised"] is not None else "No saving has been confirmed yet.")
-    return _report(c, head, _span(c), findings=f, numbers=[{"label": "Expected from open decisions", "value": inr(o["expected_open"]), "sub": "estimate, not achieved"}, {"label": "Confirmed savings", "value": inr(o["realised"]) if o["realised"] is not None else "None yet", "sub": "entered by a person"}, {"label": "Being implemented", "value": str(o["implementing"])}, {"label": "Reached 80% of the estimate", "value": f"{o['success_rate'] * 100:.0f}%" if o["success_rate"] is not None else "n/a"}],
-                   tables=[{"title": "What the records show", "columns": ["Decision", "Finding"], "rows": [[r["title"], r["text"]] for r in m["rows"]]}], assumptions=["Approved is not implemented, and an estimate is not a saving. A saving is confirmed only when a person closes the decision with the real figure."])
+    head = "No decision has been approved yet, so there is nothing to follow." if not (m["rows"] or h["idle"] or h["late"] or o["completed"]) else f"{o['implementing']} being implemented, {len(h['late'])} overdue. " + (f"{inr(o['realised'])} of savings reported so far." if o["realised"] is not None else "No saving has been reported yet.")
+    return _report(c, head, _span(c), findings=f, numbers=[{"label": "Expected from open decisions", "value": inr(o["expected_open"]), "sub": "estimate, not achieved"}, {"label": "Reported savings", "value": inr(o["realised"]) if o["realised"] is not None else "None yet", "sub": "entered by a person, or the figure of finance once it exists"}, {"label": "Being implemented", "value": str(o["implementing"])}, {"label": "Reached 80% of the estimate", "value": f"{o['success_rate'] * 100:.0f}%" if o["success_rate"] is not None else "n/a"}],
+                   tables=[{"title": "What the records show", "columns": ["Decision", "Finding"], "rows": [[r["title"], r["text"]] for r in m["rows"]]}], assumptions=["Approved is not implemented, and an estimate is not a saving. A saving is reported when a person closes the decision with the real figure, and verified only by finance."])
 
 
 # ================= management reports =================
@@ -258,7 +261,7 @@ def ex_collect(c: Ctx) -> dict:
     failed = c.db.scalar(select(func.count(IntegrationRun.id)).where(IntegrationRun.status == "failed", IntegrationRun.created_at >= since))
     pend = c.db.scalar(select(func.count(Decision.id)).where(Decision.dataset_id == ds, Decision.status == "proposed")) + orders.get("proposed", 0)
     mp = c.db.scalars(select(AutomationRun).where(AutomationRun.automation == "manpower_cost", AutomationRun.dataset_id == c.dataset_id, AutomationRun.status.in_(("succeeded", "partial"))).order_by(AutomationRun.id.desc()).limit(1)).first()
-    return {"manpower": {"id": mp.id, "headline": mp.headline} if mp else None, "name": name, "days": days, "runs": runs, "ran": {s: n for s, n in done}, "moved": moved, "orders": orders, "imports": imports, "security": sec, "failed_syncs": failed, "pending": pend, "stats": dc.overview(c.db)["stats"], "summary": f"{len(runs)} reports read."}
+    return {"manpower": {"id": mp.id, "headline": mp.headline} if mp else None, "name": name, "days": days, "runs": runs, "ran": {s: n for s, n in done}, "moved": moved, "orders": orders, "imports": imports, "security": sec, "failed_syncs": failed, "pending": pend, "stats": dc.overview(c.db, dataset_id=c.dataset_id)["stats"], "summary": f"{len(runs)} reports read."}
 
 
 def ex_report(c: Ctx) -> dict:
@@ -271,7 +274,7 @@ def ex_report(c: Ctx) -> dict:
     guarded = [{"needs": "workforce", "table": "In one line each", "row": ["Manpower cost", x["manpower"]["headline"]]}] if x.get("manpower") else []      # added only for people who may see it
     if not r:
         head = "No other report has run yet, so there is nothing to summarise."
-    return _report(c, head, _span(c), guarded=guarded, findings=f, numbers=[{"label": "Waiting for a decision", "value": str(x["pending"])}, {"label": "Possible saving, a year", "value": (r.get("profit_leakage") or {}).get("saving") or "n/a", "sub": "estimate"}, {"label": "Confirmed savings", "value": inr(s["realised"]) if s["realised"] is not None else "None yet"}, {"label": "Being implemented", "value": str(s["implementing"]), "sub": f"{s['overdue']} overdue" if s["overdue"] else None}],
+    return _report(c, head, _span(c), guarded=guarded, findings=f, numbers=[{"label": "Waiting for a decision", "value": str(x["pending"])}, {"label": "Possible saving, a year", "value": (r.get("profit_leakage") or {}).get("saving") or "n/a", "sub": "estimate"}, {"label": "Reported savings", "value": inr(s["realised"]) if s["realised"] is not None else "None yet"}, {"label": "Being implemented", "value": str(s["implementing"]), "sub": f"{s['overdue']} overdue" if s["overdue"] else None}],
                    tables=[{"title": "In one line each", "columns": ["Subject", "Latest finding"], "rows": [[label[k], v["headline"]] for k, v in r.items()]}, {"title": f"Decisions in this period ({x['days']} days)", "columns": ["Decision", "Moved to", "By"], "rows": [[m["title"], m["status"].replace("_", " ").capitalize(), m["by"] or "n/a"] for m in x["moved"][-15:]]},
                            {"title": "What the system did", "columns": ["Work", "Count"], "rows": [["Automations finished", str(x["ran"].get("succeeded", 0) + x["ran"].get("partial", 0))], ["Automations failed", str(x["ran"].get("failed", 0))], ["Data imports and undos", str(x["imports"])], ["Failed connections to other systems", str(x["failed_syncs"])], ["Blocked questions", str(x["security"])]]}],
                    limits=[f"No {label[k].lower()} report exists yet." for k in label if k not in r], assumptions=["It repeats the newest result of each automation and calculates nothing new.", "Savings marked as possible are estimates. Confirmed savings were entered by a person."])
@@ -284,6 +287,11 @@ def ex_mail(c: Ctx) -> dict:
         raise A.NotNeeded("E-mail is switched off.")
     r = c.out["report"]["report"]
     lines = [r["headline"], "", *(f"{n['label']}: {n['value']}" + (f" ({n['sub']})" if n.get("sub") else "") for n in r["numbers"]), "", *("- " + f["title"] for f in r["findings"][:10]), "", f"Data: {r['dataset']}" + (" (SIMULATED DATA, not real performance)" if r["data_type"] == "simulated" else "") + "."]
+    # Written down first: after a crash nobody knows whether the mail went out, and a missing copy is better than two
+    if c.db.scalar(select(AuditLog.id).where(AuditLog.action == "report_mail", AuditLog.detail["run_id"].as_integer() == c.run_id)):
+        raise A.NotNeeded("This report was already handed to the mail server, or the computer stopped while sending it. It is not sent twice.")
+    still_wanted(c, "mail")
+    c.db.add(AuditLog(action="report_mail", actor="system", detail={"run_id": c.run_id})); c.db.commit()
     n = integrations.send(c.db, ("[Simulated data] " if r["data_type"] == "simulated" else "") + c.out["collect"]["name"] + " management report", "\n".join(lines))
     return {"report": r, "summary": f"Sent to {n} {'person' if n == 1 else 'people'}."}
 
@@ -292,7 +300,7 @@ def ex_mail(c: Ctx) -> dict:
 def _pull(c: Ctx) -> dict:
     out = []
     for i in integrations.active(c.db, c.dataset_id):
-        r = integrations.sync(c.db, i, "Data Connections")
+        r = integrations.sync(c.db, i, "Data Connections", lambda: still_wanted(c, "pull"))
         out.append({"id": i.id, "name": i.name, "system": integrations.SYSTEMS[i.system], "status": r.status, "detail": r.detail})
     if not out:
         raise A.NotNeeded("No connection is switched on.")

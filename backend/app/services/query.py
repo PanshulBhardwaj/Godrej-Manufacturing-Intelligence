@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from ..models import Plant, Product, ProductCategory, ProductEconomics, ProductionRecord
+from . import logistics as lg
 from . import analytics as an
 from . import profit as pf
 from . import scoring as sc
@@ -518,8 +519,9 @@ def rows(db, f: an.Filters) -> tuple[pd.DataFrame, dict]:
     d["contrib"] = d.revenue - cost
     d["freight"] = np.nan
     if "freight" not in f.hide:
+        lanes = lg.all_lanes(db)
         for pid in d.product_id.dropna().unique():
-            mix = pf._freight_mix(db, ds.id, int(pid))
+            mix = pf._freight_mix(db, ds.id, int(pid), lanes)
             i = d.product_id == pid
             if mix:
                 d.loc[i, "freight"] = d.plant_id[i].map(mix) * d.good[i]

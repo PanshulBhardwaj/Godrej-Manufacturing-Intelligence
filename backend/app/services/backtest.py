@@ -119,7 +119,7 @@ def backtest(db: Session, req: dict, actor: str | None = None) -> dict:
     out = an._clean({"kind": "backtest", "dataset": an.dataset_summary(db, ds), "request": {"window_days": wd, "lookback_days": lookback, "min_history_days": min_hist,
                      "objective": req.get("objective") or "cost", "products": [names.get(float(p)) for p in pids], "history_start": str(first), "history_end": str(dmax)},
                      "summary": summary, "by_product": by_product, "windows": rows, "skipped": skipped, "claims": claims, "limits": limits})
-    rec = OptimizationResult(dataset_id=ds.id, request=out["request"], result=out)
+    rec = OptimizationResult(dataset_id=ds.id, request={**out["request"], "actor": actor}, result=out)
     db.add(rec); db.commit()
     out["id"], out["created_at"] = rec.id, rec.created_at.isoformat()
     return out

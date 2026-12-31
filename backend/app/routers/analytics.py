@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Dataset
+from ..models import AuditLog, Dataset
 from ..services import analytics as an
 from ..services import scoring as sc
 from ..services import access, homepage, plain, severity, whyscore
@@ -136,8 +136,11 @@ def get_weights(db: Session = Depends(get_db)):
 
 
 @router.put("/settings/weights")
-def put_weights(body: WeightsIn, db: Session = Depends(get_db), _=AdminDep):
-    return {"weights": an.set_weights(db, body.weights)}
+def put_weights(body: WeightsIn, db: Session = Depends(get_db), actor: str = AdminDep):
+    old = an.get_weights(db)
+    new = an.set_weights(db, body.weights)
+    db.add(AuditLog(action="weights_changed", detail={"before": old, "after": new}, actor=actor)); db.commit()
+    return {"weights": new}
 
 
 class RulesIn(BaseModel):
@@ -157,8 +160,11 @@ def get_severity(db: Session = Depends(get_db)):
 
 
 @router.put("/settings/severity")
-def put_severity(body: SeverityIn, db: Session = Depends(get_db), _=AdminDep):
-    return severity.save(db, body.levels)
+def put_severity(body: SeverityIn, db: Session = Depends(get_db), actor: str = AdminDep):
+    old = severity.levels(db)
+    out = severity.save(db, body.levels)
+    db.add(AuditLog(action="severity_changed", detail={"before": old, "after": severity.levels(db)}, actor=actor)); db.commit()
+    return out
 
 
 @router.get("/settings/rules")
@@ -167,8 +173,11 @@ def get_rules(db: Session = Depends(get_db)):
 
 
 @router.put("/settings/rules")
-def put_rules(body: RulesIn, db: Session = Depends(get_db), _=AdminDep):
-    return {"rules": an.set_rules(db, body.min_coverage, body.aging_after, body.stale_after)}
+def put_rules(body: RulesIn, db: Session = Depends(get_db), actor: str = AdminDep):
+    old = an.get_rules(db)
+    new = an.set_rules(db, body.min_coverage, body.aging_after, body.stale_after)
+    db.add(AuditLog(action="data_rules_changed", detail={"before": old, "after": new}, actor=actor)); db.commit()
+    return {"rules": new}
 
 
 @router.get("/settings/methodology")

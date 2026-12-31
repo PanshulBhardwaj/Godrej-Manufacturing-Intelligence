@@ -46,7 +46,7 @@ def save(db: Session, new: dict[str, str]) -> dict:
             raise ApiError(422, "bad_severity", f"'{k}' is not an alert that can be set." if k not in EVENTS else f"'{v}' is not a level. Use {', '.join(LEVELS)}.")
     row = db.get(Setting, KEY)
     db.merge(Setting(key=KEY, value={**(row.value if row else {}), **new}))
-    db.commit()
+    db.flush()
     return report(db)
 
 

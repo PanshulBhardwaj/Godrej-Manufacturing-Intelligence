@@ -259,7 +259,7 @@ def test_an_order_that_is_too_big_is_not_blamed_on_the_stoppage(client, ds):
     from app.services import assistant as A
     with SessionLocal() as db:
         e = {"dataset_id": ds, "product_id": next(i for i, n in T.names(db)["product"] if "Cinthol" in n), "plant_ids": [next(i for i, n in T.names(db)["plant"] if "Malanpur" in n)], "days": 14}
-        big, ok = (T.f_outage(A.a_outage(db, {**e, "quantity": q}, {})) for q in (5_000_000, 1_000_000))
+        big, ok = (T.f_outage(A.a_outage(db, {**e, "quantity": q}, {})) for q in (50_000_000, 1_000_000))      # the network can make about 6.4 million in this time, by the order book
     assert len(big) == 1 and "every plant running" in big[0].label and "Malanpur Plant" not in big[0].about
     assert [f.about[-1] for f in ok[1:]] == ["Malanpur Plant"] * 2
 

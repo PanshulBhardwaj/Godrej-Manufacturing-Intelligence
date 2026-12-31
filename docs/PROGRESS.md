@@ -102,7 +102,7 @@ Done: see `docs/STATUS.md`. New backend: `services/{bizdata,demand,green,maximis
 * One query per row removed from savings, energy, transport, root cause, automations and freight. Scores, manpower, energy and root cause work on plain arrays. 322 saved answers of all three demo datasets are the same as before.
 * The browser shows a page it has seen at once and checks it again in the background; the same question at the same moment is sent once.
 * Full page load on the test computer: Home 4.6 s before, 0.3 s now; Find causes 3.6 s before, 0.15 s now.
-* Limits: with several server processes (`WEB_CONCURRENCY` above 1) the memory switches itself off. If another program writes to the database file directly, an answer can be up to 30 minutes old. `ANSWER_MEMORY=false` switches it off.
+* Limits: with several server processes (`WEB_CONCURRENCY` or `--workers` above 1) the memory switches itself off. If another program writes to the database file directly, an answer can be up to 30 minutes old. `ANSWER_MEMORY=false` switches it off.
 
 ## One button for all automations (28 December 2026)
 * New: `services/checkall.py`, `/api/automation-check`, page `CheckAll.tsx`, `test_checkall.py` (4 tests). No database change.

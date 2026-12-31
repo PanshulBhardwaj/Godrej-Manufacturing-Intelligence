@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,7 +18,7 @@ from .routers import access, analytics, ops, resources, rootcause, system, autom
 from .routers.common import AdminDep, guard
 from .services import access as access_rules
 from . import warm
-from .services import automation, logs, quick, reasons, seed
+from .services import audit, automation, logs, quick, reasons, seed
 from .services.access import get_policy
 from .services.analytics import ApiError
 
@@ -71,7 +72,9 @@ app.middleware("http")(logs.secure)
 
 
 @app.exception_handler(ApiError)
-async def api_error(_: Request, e: ApiError):
+async def api_error(request: Request, e: ApiError):
+    if e.status == 403:
+        await run_in_threadpool(audit.refused, request, e)
     return JSONResponse(status_code=e.status, content={"error": {"code": e.code, "message": e.message, "details": e.details}})
 
 
@@ -116,11 +119,11 @@ def auth_status(db=Depends(get_db)):
 
 
 @app.post("/api/admin/reset-demo", tags=["system"])
-def reset_demo(db=Depends(get_db), _=AdminDep):
+def reset_demo(db=Depends(get_db), actor: str = AdminDep):
     """Regenerate ONLY the simulated demo datasets. Uploaded datasets are not touched."""
     if settings.production:
         raise ApiError(409, "no_demo_data", "Demo data cannot be created on a pilot or production system.")
-    return {"datasets": seed.reset_demo(db)}
+    return {"datasets": seed.reset_demo(db, actor)}
 
 
 _static = Path(settings.static_dir)

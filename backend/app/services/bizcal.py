@@ -54,8 +54,7 @@ def set_closed(db: Session, days: list[date]) -> list[str]:
         row.value = val
     else:
         db.add(Setting(key=KEY, value=val))
-    db.commit()
-    use(db)
+    db.flush()
     return val["days"]
 
 

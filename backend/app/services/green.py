@@ -9,10 +9,11 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
-from ..models import CustomerOrder, EnvironmentRecord, Plant, ProductionRecord, Setting
+from ..models import CustomerOrder, EnvironmentRecord, OrderAllocation, Plant, ProductionRecord, Setting
 from . import analytics as an
+from . import frames
 from . import logistics as lg
 from .allocation import inr
 from .analytics import ApiError
@@ -43,7 +44,7 @@ def set_factors(db: Session, new: dict) -> dict:
         cur[k] = {"value": float(v), "source": str(x["source"]).strip()[:300]}
     row = db.get(Setting, "emission_factors") or Setting(key="emission_factors", value={})
     row.value = cur
-    db.add(row); db.commit()
+    db.add(row); db.flush()
     return factors(db)
 
 
@@ -57,24 +58,22 @@ def set_mode(db: Session, m: str, price: float) -> dict:
         raise ApiError(422, "bad_mode", "Choose profit or sustainable, and a carbon value between ₹0 and ₹10 lakh a tonne.")
     row = db.get(Setting, "decision_mode") or Setting(key="decision_mode", value={})
     row.value = {"mode": m, "carbon_price": float(price)}
-    db.add(row); db.commit()
+    db.add(row); db.flush()
     return mode(db)
 
 
 # ---------------- readings ----------------
 def readings(db: Session, ds_id: int, scope=None) -> tuple[pd.DataFrame, str]:
     """One row per plant and month with readings and the units made in the same month. Falls back to the electricity in production records."""
-    E, R = EnvironmentRecord, ProductionRecord
+    E = EnvironmentRecord
     q = select(E.date, E.plant_id, *[getattr(E, c) for c in READ]).where(E.dataset_id == ds_id)
-    p = select(R.date, R.plant_id, R.produced_qty, R.energy_kwh, R.material_wastage_pct, R.energy_cost).where(R.dataset_id == ds_id)
     if scope is not None:
-        q, p = q.where(E.plant_id.in_(scope)), p.where(R.plant_id.in_(scope))
-    prod = pd.DataFrame(db.execute(p).all(), columns=["date", "plant_id", "made", "kwh_line", "waste_pct", "energy_cost"])
+        q = q.where(E.plant_id.in_(scope))
+    prod = frames.records(db, ds_id, an.Filters(ds_id, scope=None if scope is None else tuple(scope)))
+    prod = prod[["date", "plant_id", "produced_qty", "energy_kwh", "material_wastage_pct", "energy_cost"]].set_axis(["date", "plant_id", "made", "kwh_line", "waste_pct", "energy_cost"], axis=1)
     names = {x.id: x.name for x in db.scalars(select(Plant))}
     if prod.empty:
         return pd.DataFrame(), "none"
-    for c in ("made", "kwh_line", "waste_pct", "energy_cost"):
-        prod[c] = pd.to_numeric(prod[c], errors="coerce")
     prod["m"] = pd.to_datetime(prod.date).dt.to_period("M")
     prod["mat"] = prod.waste_pct * prod.made
     pm = prod.groupby(["plant_id", "m"]).agg(made=("made", "sum"), kwh_line=("kwh_line", lambda s: s.sum(min_count=1)), mat=("mat", lambda s: s.sum(min_count=1)), energy_cost=("energy_cost", lambda s: s.sum(min_count=1)), days=("date", "nunique")).reset_index()
@@ -123,13 +122,13 @@ def transport(db: Session, ds_id: int, scope=None) -> dict | None:
     """CO2 of trucks for approved orders, by plant."""
     f, by, km_all = factors(db)["truck_kg_per_km"]["value"], {}, 0.0
     lanes, econ = lg.all_lanes(db), lg.all_economics(db)
-    for o in db.scalars(select(CustomerOrder).options(selectinload(CustomerOrder.allocations)).where(CustomerOrder.dataset_id == ds_id, CustomerOrder.status.in_(("approved", "completed")))):
-        upt = econ.get(o.product_id, lg.NO_ECONOMICS)["units_per_truck"]
-        for a in o.allocations:
-            ln = lanes.get(o.destination_id, {}).get(a.plant_id)
-            if ln and upt and (scope is None or a.plant_id in scope):
-                km = float(ln["road_km"]) * -(-a.units // upt)
-                km_all += km; by[a.plant_id] = by.get(a.plant_id, 0.0) + km * f
+    A, O = OrderAllocation, CustomerOrder
+    what = (O.product_id, O.destination_id, A.plant_id, A.units)
+    for product, city, plant, units, n in db.execute(select(*what, func.count()).join(O, O.id == A.order_id).where(O.dataset_id == ds_id, O.status.in_(("approved", "completed"))).group_by(*what).order_by(*what)):
+        upt, ln = econ.get(product, lg.NO_ECONOMICS)["units_per_truck"], lanes.get(city, {}).get(plant)
+        if ln and upt and (scope is None or plant in scope):
+            km = float(ln["road_km"]) * -(-units // upt) * n
+            km_all += km; by[plant] = by.get(plant, 0.0) + km * f
     names = {x.id: x.name for x in db.scalars(select(Plant))}
     return {"kg": sum(by.values()), "km": km_all, "by_plant": sorted(({"plant": names[p], "kg": v} for p, v in by.items()), key=lambda x: -x["kg"])} if by else None
 
